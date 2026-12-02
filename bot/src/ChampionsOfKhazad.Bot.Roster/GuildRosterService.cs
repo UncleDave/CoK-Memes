@@ -11,6 +11,7 @@ public sealed class GuildRosterService(
     ILogger<GuildRosterService>? logger = null
 ) : IDisposable
 {
+    private static readonly TimeSpan CharacterProfileBudget = TimeSpan.FromSeconds(2);
     private readonly SemaphoreSlim _gate = new(1, 1);
     public string ScopeId => $"{options.GuildId}:{source.Id}";
     public bool Enabled => options.Enabled;
@@ -198,18 +199,47 @@ public sealed class GuildRosterService(
         }
     }
 
-    internal async Task<Uri?> TryGetPortraitAsync(RosterCharacter member, CancellationToken cancellationToken)
+    internal async Task<(Uri? Portrait, CharacterTalents? Talents)> TryGetCharacterProfileAsync(
+        RosterCharacter member,
+        CancellationToken cancellationToken
+    )
     {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2), clock);
+        using var deadline = new CancellationTokenSource(CharacterProfileBudget, clock);
         using var lookup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        var portrait = await TryReadProfilePartAsync("portrait", source.GetCharacterPortraitAsync, member, lookup.Token, cancellationToken);
+        var talents = await TryReadProfilePartAsync("talents", source.GetCharacterTalentsAsync, member, lookup.Token, cancellationToken);
+        return (portrait, talents);
+    }
+
+    private async Task<Uri?> TryGetPortraitAsync(RosterCharacter member, CancellationToken cancellationToken)
+    {
+        using var deadline = new CancellationTokenSource(CharacterProfileBudget, clock);
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        return await TryReadProfilePartAsync("portrait", source.GetCharacterPortraitAsync, member, lookup.Token, cancellationToken);
+    }
+
+    private async Task<T?> TryReadProfilePartAsync<T>(
+        string part,
+        Func<RosterCharacter, CancellationToken, Task<T?>> read,
+        RosterCharacter member,
+        CancellationToken lookupToken,
+        CancellationToken cancellationToken
+    )
+        where T : class
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (lookupToken.IsCancellationRequested)
+            return null;
         try
         {
-            return await source.GetCharacterPortraitAsync(member, lookup.Token);
+            var result = await read(member, lookupToken).WaitAsync(lookupToken);
+            lookupToken.ThrowIfCancellationRequested();
+            return result;
         }
         catch (Exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            logger?.LogDebug("Skipping unavailable guild character portrait");
+            logger?.LogDebug("Skipping unavailable guild character {ProfilePart}", part);
             return null;
         }
     }

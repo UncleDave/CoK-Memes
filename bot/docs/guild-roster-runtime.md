@@ -80,8 +80,9 @@ check does not relabel an old API document as newly observed gameplay.
 
 Rate limits and authentication failures back off the shared client using Retry-After,
 or 60 seconds when absent. Ordinary endpoints' 5xx and transport failures also back
-off the shared client; completed quests are isolated as described below. Apart from
-one token renewal on 401 there are no immediate HTTP retries. Error messages
+off the shared client; completed quests and character talent reads isolate
+endpoint-specific failures as described below. Apart from one token renewal on
+401 there are no immediate HTTP retries. Error messages
 contain status/category, not response bodies, tokens, secrets, or raw inner transport
 exceptions. The worker records a failed refresh while preserving the previous
 accepted roster. Until the first valid response, queries report no usable data or
@@ -238,16 +239,28 @@ Unknown ranks and unavailable professions are distinct from known empty data.
 `Last checked` uses the older of the roster and profession checks if both are
 shown and dated, or the roster check alone if no profession data is shown.
 Actual failed checks affecting displayed data get one short retained-data warning.
-The existing Blizzard portrait lookup gets up to two seconds; a missing or
-unavailable portrait does not block the card. Neither autocomplete nor the card
-starts a roster or profession refresh. No Discord account link is needed.
+After a unique match, the Blizzard portrait and talent reads share a two-second
+budget, with the portrait first. An unavailable optional read omits that part
+of the card. Neither autocomplete nor the card starts a roster or profession
+refresh. No Discord account link is needed.
+
+The on-demand `/specializations` read verifies the same stable character ID and
+shows Blizzard's reported point totals per tree, with the active build first and
+the alternate only when reported. An explicitly empty tree list shows
+“No points recorded.” If the active build is unavailable, the field is hidden;
+unreported trees aren't zero-filled. Individual talents are not inferred from
+totals. The read uses the shared HTTP cache, is not saved in the roster, and does
+not change the `Last checked` footer.
+Talent-specific 403, 5xx, transport and JSON failures back off only talent reads;
+OAuth and rate limits remain shared. See the
+[live observations](forever-api-research.md#character-talents--2-december-2026).
 
 A successful card may end with a live **Grub’s verdict**. A fair coin chooses
 genuine praise or a sharp roast of the character, never of the player. The model
 can play on the in-game name and gets only the displayed name, level/class, and
-available stat fields, with no portrait URL, Discord identity, history, lore, or tools.
-A timeout after three seconds or a failed or unusable reply leaves the sheet
-and freshness footer unchanged.
+available stat fields, with no portrait URL, Discord identity, history, lore,
+or tools. A timeout after three seconds or a failed or unusable reply leaves the
+sheet and freshness footer unchanged.
 
 ### Recipe lookup
 

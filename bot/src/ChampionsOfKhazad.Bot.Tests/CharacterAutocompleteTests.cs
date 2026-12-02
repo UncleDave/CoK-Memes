@@ -38,6 +38,7 @@ public class CharacterAutocompleteTests
         Assert.Equal(1, fixture.Source.RosterReads);
         Assert.Equal(0, fixture.Source.ProfessionReads);
         Assert.Equal(0, fixture.Source.PortraitReads);
+        Assert.Empty(fixture.Source.TalentLookups);
     }
 
     [Theory]

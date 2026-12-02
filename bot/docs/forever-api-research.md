@@ -1,5 +1,25 @@
 # Forever web API research
 
+## Character talents — 2 December 2026
+
+At **15:44 UTC**, app-token requests to
+`/profile/wow/character/{first}-{last}/specializations` in `profile-forever-eu`
+returned four owner-matched responses: two level 60 and two level 10. A level 1
+profile returned 404. Both level 60 responses had two `specialization_groups`;
+both level 10 responses had one. Each successful response marked exactly one
+group `is_active`.
+
+`specializations[]` within each group gave `specialization_name`, `spent_points`,
+and individual `talents[].talent_rank` values. The ranks summed to the reported
+tree total in these samples. Not all three trees appeared in every group; a
+missing tree or a 404 is not itself a zero-point observation. Successful
+responses included Last-Modified and did not advertise max-age. No character
+identities or raw bodies were saved.
+
+A **15:59 UTC** follow-up received six owner-matched level 10 profiles.
+One reported an active group but omitted its `specializations` list. This
+does not establish that no points were spent.
+
 ## Profession specialisations — 2 December 2026
 
 At **12:36–12:38 UTC**, authenticated checks against `profile-forever-eu` for

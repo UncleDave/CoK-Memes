@@ -14,6 +14,9 @@ public class CharacterSlashCommandTests
     {
         using var fixture = new RosterFixture();
         fixture.Source.Portrait = new("https://render.worldofwarcraft.com/forever-eu/character/7/1001-avatar.jpg");
+        fixture.Source.TalentResponse = Task.FromResult<CharacterTalents?>(
+            new([new("Enhancement", 31), new("Restoration", 20)], [new("Elemental", 31), new("Restoration", 20)])
+        );
         var professions = Professions(300);
         var member = Character(
             level: 60,
@@ -68,6 +71,11 @@ public class CharacterSlashCommandTests
                 Assert.False(secondary.Inline);
                 Assert.Equal(["`225` 🍳 **Cooking**", "`300/300` 🩹 **First Aid**", "`Unknown` 🎣 **Fishing**"], secondary.Value.Split('\n'));
             },
+            talents =>
+            {
+                Assert.Equal("Talents", talents.Name);
+                Assert.Equal("**Active:** `31` Enhancement · `20` Restoration\n**Alternate:** `31` Elemental · `20` Restoration", talents.Value);
+            },
             verdict =>
             {
                 Assert.Equal("Grub’s verdict", verdict.Name);
@@ -77,11 +85,12 @@ public class CharacterSlashCommandTests
         var card = Assert.Single(writer.Cards);
         Assert.Equal("Borin Ironhide", card.Name);
         Assert.Equal("Level 60 Shaman", card.LevelAndClass);
-        Assert.Equal(["Primary professions", "Secondary professions"], card.Sections.Keys);
-        Assert.All(embed.Fields.Take(2), field => Assert.Equal(field.Value, card.Sections[field.Name]));
+        Assert.Equal(["Primary professions", "Secondary professions", "Talents"], card.Sections.Keys);
+        Assert.All(embed.Fields.Take(3), field => Assert.Equal(field.Value, card.Sections[field.Name]));
         Assert.Equal(2, fixture.Source.RosterReads);
         Assert.Equal(0, fixture.Source.ProfessionReads);
         Assert.Equal(1, fixture.Source.PortraitReads);
+        Assert.Equal(member.Key, Assert.Single(fixture.Source.TalentLookups));
     }
 
     [Theory]
@@ -130,6 +139,60 @@ public class CharacterSlashCommandTests
             Assert.Equal(expected, card.Sections["Professions"]);
         else
             Assert.Empty(card.Sections);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AReportedSingleBuildDoesNotNeedAPortrait(bool empty)
+    {
+        using var fixture = new RosterFixture();
+        fixture.Source.PortraitFailure = new IOException("Media unavailable");
+        fixture.Source.TalentResponse = Task.FromResult<CharacterTalents?>(new(empty ? [] : [new("@everyone *Arms*", 10)]));
+        await fixture.Refresh();
+
+        var (text, overview) = await RunCommandAsync(fixture);
+        Assert.Null(text);
+        var embed = Assert.IsType<Embed>(overview, exactMatch: false);
+        Assert.Null(embed.Thumbnail);
+        var field = Assert.Single(embed.Fields, field => field.Name == "Talents");
+        Assert.Equal(empty ? "No points recorded." : "`10` @\u200beveryone \\*Arms\\*", field.Value);
+    }
+
+    [Fact]
+    public async Task AnExpiredPortraitBudgetDoesNotStartAnotherProfileRequest()
+    {
+        using var fixture = new RosterFixture();
+        fixture.Source.TalentResponse = Task.FromResult<CharacterTalents?>(new([new("Arms", 10)]));
+        var portrait = new TaskCompletionSource<Uri?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Source.ReadPortrait = _ => portrait.Task;
+        await fixture.Refresh();
+
+        var (text, overview) = await RunCommandAsync(fixture).WaitAsync(TimeSpan.FromSeconds(10), fixture.Token);
+        Assert.Null(text);
+        var embed = Assert.IsType<Embed>(overview, exactMatch: false);
+        Assert.Null(embed.Thumbnail);
+        Assert.Equal("Professions", Assert.Single(embed.Fields).Name);
+        Assert.Empty(fixture.Source.TalentLookups);
+        portrait.SetResult(null);
+    }
+
+    [Fact]
+    public async Task AFailedTalentReadLeavesThePortraitAndStatsIntact()
+    {
+        using var fixture = new RosterFixture();
+        fixture.Source.Portrait = new("https://render.worldofwarcraft.com/forever-eu/character/7/1001-avatar.jpg");
+        fixture.Source.TalentResponse = Task.FromException<CharacterTalents?>(new IOException("Talent profile unavailable"));
+        fixture.SetMembers(Character(professions: Professions(150)));
+        await fixture.Refresh();
+
+        var (text, overview) = await RunCommandAsync(fixture);
+        Assert.Null(text);
+        var embed = Assert.IsType<Embed>(overview, exactMatch: false);
+        Assert.Equal(fixture.Source.Portrait.AbsoluteUri, embed.Thumbnail?.Url);
+        Assert.Equal("`150/300` 🧪 **Alchemy**", Assert.Single(embed.Fields).Value);
+        Assert.Equal(fixture.Clock.Now, embed.Timestamp);
+        Assert.Single(fixture.Source.TalentLookups);
     }
 
     [Fact]
@@ -264,6 +327,7 @@ public class CharacterSlashCommandTests
         Assert.Equal(("The character lookup failed. Try again later.", null), await RunCommandAsync(fixture, verdictWriter: writer));
         Assert.Equal(0, fixture.Source.PortraitReads);
         Assert.Empty(writer.Cards);
+        Assert.Empty(fixture.Source.TalentLookups);
     }
 
     [Fact]

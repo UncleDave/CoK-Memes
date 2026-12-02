@@ -28,6 +28,7 @@ internal sealed class CharacterVerdictWriter(IChatClient chatClient) : ICharacte
             Use the in-game name for wordplay, not as a greeting. If all you have is name, class and level, riff on those.
             Missing or unknown data tells you nothing about what the character has learned. Ignore it rather than making it the joke.
             If you quote a number, keep what it measures. Profession ranks are skill points, not counts of things gathered or made.
+            Talent tree totals don't establish which individual talents were chosen.
             Never target or infer anything about the real player. No slurs or threats.
             Use comic exaggeration, not invented incidents. Return only one short plain-text line, at most {MaxVerdictLength} characters.
             No links, mentions, markdown, speaker labels, or signature.

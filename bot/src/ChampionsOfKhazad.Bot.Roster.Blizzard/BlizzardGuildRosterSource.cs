@@ -7,6 +7,7 @@ namespace ChampionsOfKhazad.Bot.Roster.Blizzard;
 public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRosterOptions options, TimeProvider clock) : IGuildRosterSource
 {
     private const string ProfessionSuffix = "/professions";
+    private const int MaximumTalentTreePoints = 100;
 
     // Route changes are explicit source changes; do not carry mock/other-guild progress into live data.
     public string Id { get; } =
@@ -212,7 +213,7 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
             document.ObservedAtUtc < professions.ObservedAtUtc
             || document.ObservedAtUtc > checkedAt.AddMinutes(1)
             || root.ValueKind != JsonValueKind.Object
-            || !HasCompleteQuestList(root)
+            || !HasUnpaginatedShape(root)
             || !root.TryGetProperty("character", out var owner)
             || owner.ValueKind != JsonValueKind.Object
             || !owner.TryGetProperty("id", out var id)
@@ -297,6 +298,51 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
         return null;
     }
 
+    public async Task<CharacterTalents?> GetCharacterTalentsAsync(RosterCharacter character, CancellationToken cancellationToken)
+    {
+        if (character.Id is null)
+            return null;
+        BlizzardDocument document;
+        try
+        {
+            document = await api.GetAsync(CharacterProfilePath(character) + "/specializations", options.ProfileNamespace, cancellationToken);
+        }
+        catch (BlizzardApiException exception) when (exception.StatusCode == HttpStatusCode.NotFound && exception.Resource == "resource")
+        {
+            return null;
+        }
+        var root = document.Data;
+        if (
+            root.ValueKind != JsonValueKind.Object
+            || !HasUnpaginatedShape(root)
+            || !root.TryGetProperty("character", out var owner)
+            || owner.ValueKind != JsonValueKind.Object
+            || !owner.TryGetProperty("id", out var id)
+            || IdValueOrNull(id) != character.Id
+            || !root.TryGetProperty("specialization_groups", out var groups)
+            || groups.ValueKind != JsonValueKind.Array
+            || groups.GetArrayLength() is < 1 or > 2
+        )
+            return null;
+
+        JsonElement? active = null;
+        JsonElement? alternate = null;
+        foreach (var group in groups.EnumerateArray())
+        {
+            if (group.ValueKind != JsonValueKind.Object || !group.TryGetProperty("is_active", out var isActive))
+                return null;
+            if (isActive.ValueKind == JsonValueKind.True && active is null)
+                active = group;
+            else if (isActive.ValueKind == JsonValueKind.False && alternate is null)
+                alternate = group;
+            else
+                return null;
+        }
+        if (active is not { } build || ReadTalentTrees(build) is not { } trees)
+            return null;
+        return new(trees, alternate is { } other ? ReadTalentTrees(other) : null);
+    }
+
     private string CharacterProfilePath(RosterCharacter character) =>
         character.Id is not null && _profilePaths.TryGetValue(character.Id, out var profile)
             ? profile
@@ -355,6 +401,47 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
             ? new(value)
             : null;
 
+    private static TalentTreePoints[]? ReadTalentTrees(JsonElement group)
+    {
+        if (!group.TryGetProperty("specializations", out var trees) || trees.ValueKind != JsonValueKind.Array || trees.GetArrayLength() > 3)
+            return null;
+        var result = new TalentTreePoints[trees.GetArrayLength()];
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var index = 0;
+        foreach (var tree in trees.EnumerateArray())
+        {
+            if (
+                tree.ValueKind != JsonValueKind.Object
+                || !tree.TryGetProperty("specialization_name", out var label)
+                || ReadTalentTreeName(label) is not { Length: > 0 } name
+                || !seen.Add(name)
+                || !tree.TryGetProperty("spent_points", out var points)
+                || points.ValueKind != JsonValueKind.Number
+                || !points.TryGetInt32(out var value)
+                || value is < 0 or > MaximumTalentTreePoints
+            )
+                return null;
+            result[index++] = new(name, value);
+        }
+        return result;
+    }
+
+    private static string? ReadTalentTreeName(JsonElement label)
+    {
+        if (label.ValueKind != JsonValueKind.String)
+            return null;
+        try
+        {
+            return label.GetString() is { Length: > 0 and <= 100 } name && !name.Any(c => char.IsControl(c) || c is '\u2028' or '\u2029')
+                ? name.Trim()
+                : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static KnownRecipe[]? Recipes(JsonElement values)
     {
         if (!values.TryGetProperty("known_recipes", out var recipes))
@@ -371,7 +458,7 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
         root.TryGetProperty("_links", out var links) && links.TryGetProperty("next", out var next) && next.ValueKind != JsonValueKind.Null
         || root.TryGetProperty("page_count", out var pages) && pages.GetInt32() > 1;
 
-    private static bool HasCompleteQuestList(JsonElement root) =>
+    private static bool HasUnpaginatedShape(JsonElement root) =>
         (!root.TryGetProperty("_links", out var links) || links.ValueKind == JsonValueKind.Object)
         && (!root.TryGetProperty("page_count", out var pages) || (pages.ValueKind == JsonValueKind.Number && pages.TryGetInt32(out _)))
         && !HasNext(root);

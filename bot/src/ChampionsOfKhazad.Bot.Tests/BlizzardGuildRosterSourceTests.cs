@@ -22,6 +22,10 @@ public class BlizzardGuildRosterSourceTests
           "tiers":[{"tier":{"id":1},"skill_points":74,"max_skill_points":150}]}],
           "secondaries":[{"profession":{"id":185,"name":"Cooking"},"skill_points":0,"max_skill_points":75}]}
         """;
+    private const string Specializations = """
+        {"character":{"id":1001},"specialization_groups":[
+          {"is_active":true,"specializations":[{"specialization_name":"Fury","spent_points":19}]}]}
+        """;
     private const string AvatarUrl = "https://render.worldofwarcraft.com/forever-eu/character/7/1001-avatar.jpg";
 
     [Fact]
@@ -240,10 +244,17 @@ public class BlizzardGuildRosterSourceTests
         });
         Assert.Equal(["id:1001", "id:1002"], memory.Notices.Items.Values.Select(notice => notice.CharacterKey).Order().ToArray());
         fixture.Clock.Now = fixture.Clock.Now.AddSeconds(61);
+        var member = memory.Store.States[service.ScopeId].Characters[0];
         if (questStatus == HttpStatusCode.TooManyRequests)
+        {
             await Assert.ThrowsAsync<BlizzardApiException>(() => service.RefreshAsync(fixture.Token, force: true));
+            await Assert.ThrowsAsync<BlizzardApiException>(() => fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
+        }
         else
+        {
             await service.RefreshAsync(fixture.Token, force: true);
+            Assert.NotNull(await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
+        }
     }
 
     [Theory]
@@ -378,6 +389,226 @@ public class BlizzardGuildRosterSourceTests
             Assert.Equal("Bearer", request.Scheme);
             Assert.DoesNotContain("private-token", request.Query);
         });
+    }
+
+    [Theory]
+    [InlineData(true, "/profile/wow/character/roster-slug/specializations")]
+    [InlineData(false, "/profile/wow/character/borin-ironhide/specializations")]
+    public async Task ReadsActiveAndAlternateTalentBuildsUsingTheRosterLinkOrFallback(bool hasLink, string expectedPath)
+    {
+        var roster = JsonNode.Parse(Roster)!;
+        var character = roster["members"]![0]!["character"]!.AsObject();
+        if (hasLink)
+            character["key"]!["href"] = "https://eu.api.blizzard.com/profile/wow/character/roster-slug?ignored=1";
+        else
+            character.Remove("key");
+        using var fixture = new Fixture
+        {
+            RosterJson = roster.ToJsonString(),
+            TalentsJson = """
+                {"character":{"id":1001},"specialization_groups":[
+                  {"is_active":false,"specializations":[{"specialization_name":"Protection","spent_points":45}]},
+                  {"is_active":true,"specializations":[
+                    {"specialization_name":"Fury","spent_points":19,"talents":[{"talent_rank":1,"key":{"href":"https://example.test/talent"}}]},
+                    {"specialization_name":"Arms","spent_points":0}]}]}
+                """,
+        };
+        IGuildRosterSource source = fixture.Source;
+        var member = Assert.Single((await source.GetRosterAsync(fixture.Token)).Characters);
+        var calls = fixture.Requests.Count;
+
+        var talents = await source.GetCharacterTalentsAsync(member, fixture.Token);
+
+        Assert.NotNull(talents);
+        Assert.Equal([new TalentTreePoints("Fury", 19), new TalentTreePoints("Arms", 0)], talents.Active);
+        Assert.Equal(new TalentTreePoints("Protection", 45), Assert.Single(talents.Alternate!));
+        Assert.Equal(calls + 1, fixture.Requests.Count);
+        Assert.Equal(1, fixture.OAuthCalls);
+        var request = Assert.Single(fixture.TalentRequests);
+        Assert.Equal("eu.api.blizzard.com", request.Host);
+        Assert.Equal(expectedPath, request.Path);
+        Assert.Equal("?namespace=profile-forever-eu&locale=en_GB", request.Query);
+        Assert.Equal("Bearer", request.Scheme);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("null")]
+    [InlineData("""{}""")]
+    [InlineData("""{"id":"1001"}""")]
+    [InlineData("""{"id":0}""")]
+    [InlineData("""{"id":1002}""")]
+    public async Task TalentBuildRequiresTheMatchingStableOwner(string? owner)
+    {
+        var body = JsonNode.Parse(Specializations)!.AsObject();
+        if (owner is null)
+            body.Remove("character");
+        else
+            body["character"] = JsonNode.Parse(owner);
+        using var fixture = new Fixture { TalentsJson = body.ToJsonString() };
+        var member = Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+
+        Assert.Null(await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
+    }
+
+    [Theory]
+    [InlineData("""[{"is_active":true}]""", null, null)]
+    [InlineData("""[{"is_active":true,"specializations":[]}]""", 0, null)]
+    [InlineData("""[{"is_active":true,"specializations":[]},{"is_active":false}]""", 0, null)]
+    [InlineData("""[{"is_active":true,"specializations":[]},{"is_active":false,"specializations":{}}]""", 0, null)]
+    [InlineData("""[{"is_active":true,"specializations":[]},{"is_active":false,"specializations":[]}]""", 0, 0)]
+    [InlineData("""[{"is_active":true,"specializations":[]},{"is_active":true,"specializations":[]}]""", null, null)]
+    [InlineData("""[{"is_active":false,"specializations":[]}]""", null, null)]
+    [InlineData("""[{"is_active":"true","specializations":[]}]""", null, null)]
+    [InlineData("""[{"is_active":true,"specializations":[]},{"is_active":false},{"is_active":false}]""", null, null)]
+    public async Task DistinguishesExplicitEmptyTalentTreesFromMissingOrAmbiguousBuilds(string groups, int? active, int? alternate)
+    {
+        using var fixture = new Fixture { TalentsJson = $$"""{"character":{"id":1001},"specialization_groups":{{groups}}}""" };
+        var member = Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+
+        var talents = await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token);
+
+        Assert.Equal(active, talents?.Active.Length);
+        Assert.Equal(alternate, talents?.Alternate?.Length);
+    }
+
+    [Theory]
+    [InlineData("""[{"specialization_name":" ","spent_points":7}]""")]
+    [InlineData("""[{"specialization_name":"Arms\n","spent_points":7}]""")]
+    [InlineData("""[{"specialization_name":"Arms\u2028","spent_points":7}]""")]
+    [InlineData("""[{"specialization_name":"Arms\u2029","spent_points":7}]""")]
+    [InlineData("""[{"specialization_name":"Arms\uD800","spent_points":7}]""")]
+    [InlineData("""[{"specialization_name":"Arms","spent_points":"7"}]""")]
+    [InlineData("""[{"specialization_name":"Arms","spent_points":1.5}]""")]
+    [InlineData("""[{"specialization_name":"Arms","spent_points":-1}]""")]
+    [InlineData("""[{"specialization_name":"Arms","spent_points":101}]""")]
+    [InlineData("""[{"specialization_name":"Arms","spent_points":7},{"specialization_name":" arms ","spent_points":8}]""")]
+    [InlineData(
+        """
+        [{"specialization_name":"One","spent_points":1},{"specialization_name":"Two","spent_points":2},
+         {"specialization_name":"Three","spent_points":3},{"specialization_name":"Four","spent_points":4}]
+        """
+    )]
+    public async Task MalformedActiveTalentTreesAreUnavailable(string trees)
+    {
+        using var fixture = new Fixture
+        {
+            TalentsJson = $$"""{"character":{"id":1001},"specialization_groups":[{"is_active":true,"specializations":{{trees}}}]}""",
+        };
+        var member = Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+
+        Assert.Null(await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
+    }
+
+    [Fact]
+    public async Task MissingTalentProfileIsUnavailableWithoutStartingBackoff()
+    {
+        using var fixture = new Fixture { TalentsStatus = HttpStatusCode.NotFound };
+        var member = Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+
+        Assert.Null(await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
+        fixture.TalentsStatus = HttpStatusCode.OK;
+        Assert.NotNull(await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
+        Assert.Equal(2, fixture.TalentRequests.Count());
+    }
+
+    [Fact]
+    public async Task TalentSummariesUseTheStandardConditionalHttpCache()
+    {
+        using var fixture = new Fixture { CacheSeconds = 120 };
+        var member = Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+        var fetchedAt = fixture.Clock.Now;
+        var fetched = await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token);
+        Assert.NotNull(fetched);
+        Assert.Null(fetched.Alternate);
+
+        fixture.Clock.Now = fetchedAt.AddSeconds(60);
+        Assert.Equal(fetched.Active, (await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token))!.Active);
+        Assert.Single(fixture.TalentRequests);
+
+        fixture.Clock.Now = fetchedAt.AddSeconds(121);
+        fixture.NotModified = true;
+        Assert.Equal(fetched.Active, (await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token))!.Active);
+        var request = Assert.Single(fixture.TalentRequests.Skip(1));
+        Assert.Equal("\"document-v1\"", request.ConditionalETag);
+        Assert.Equal(fetchedAt.UtcDateTime, request.IfModifiedSince);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, false, 120)]
+    [InlineData(HttpStatusCode.ServiceUnavailable, false, 120)]
+    [InlineData(HttpStatusCode.OK, true, 60)]
+    [InlineData(null, false, 60)]
+    public async Task TalentEndpointFailuresBackOffOnlyTalents(HttpStatusCode? status, bool invalidJson, int backoffSeconds)
+    {
+        using var fixture = new Fixture
+        {
+            RosterJson = TwoMemberRoster(),
+            ProfessionJson = """
+                {"character":{"id":1001},"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},
+                  "skill_points":265,"max_skill_points":300}],"secondaries":[]}
+                """,
+            CompletedQuestsJson = """{"character":{"id":1001},"quests":[{"id":5301}]}""",
+            TalentsStatus = status ?? HttpStatusCode.OK,
+            TalentsJson = invalidJson ? "private-talent-payload" : Specializations,
+            BeforeTalentsResponse = status is null ? _ => Task.FromException(new HttpRequestException("private-talent-transport")) : null,
+        };
+        var members = (await fixture.Source.GetRosterAsync(fixture.Token)).Characters;
+        var now = fixture.Clock.Now;
+
+        var failure = await Assert.ThrowsAsync<BlizzardApiException>(() => fixture.Source.GetCharacterTalentsAsync(members[0], fixture.Token));
+        fixture.TalentsStatus = HttpStatusCode.OK;
+        fixture.TalentsJson = Specializations;
+        fixture.BeforeTalentsResponse = null;
+        await Assert.ThrowsAsync<BlizzardApiException>(() => fixture.Source.GetCharacterTalentsAsync(members[1], fixture.Token));
+        Assert.Single(fixture.TalentRequests);
+
+        Assert.Equal(2, (await fixture.Source.GetRosterAsync(fixture.Token)).Characters.Length);
+        var professions = await fixture.Source.GetProfessionsAsync(members[0], fixture.Token);
+        var enriched = await fixture.Source.EnrichProfessionSpecializationsAsync(members[0] with { Professions = professions }, fixture.Token);
+        Assert.Equal(new ProfessionSpecialization("Armorsmith", 5301), Assert.Single(enriched!.Skills).Specialization);
+        Assert.Equal(AvatarUrl, (await fixture.Source.GetCharacterPortraitAsync(members[0], fixture.Token))?.AbsoluteUri);
+        Assert.Single(fixture.CompletedQuestRequests);
+
+        var diagnostic = fixture.Logger.Entries.First(entry => Equals(entry.Properties.GetValueOrDefault("ResourceKind"), "character_talents"));
+        Assert.Equal(now.AddSeconds(backoffSeconds), diagnostic.Properties["BlockedUntilUtc"]);
+        Assert.DoesNotContain("private-talent-", failure.ToString());
+        Assert.DoesNotContain("private-talent-", diagnostic.Message);
+        fixture.Clock.Now = now.AddSeconds(backoffSeconds);
+        Assert.NotNull(await fixture.Source.GetCharacterTalentsAsync(members[0], fixture.Token));
+        Assert.Equal(2, fixture.TalentRequests.Count());
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, false)]
+    [InlineData(HttpStatusCode.Unauthorized, false)]
+    [InlineData(HttpStatusCode.NotFound, true)]
+    public async Task TalentRateAndCredentialFailuresStillBackOffTheSharedClient(HttpStatusCode status, bool oauthFailure)
+    {
+        using var fixture = new Fixture();
+        var member = Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+        if (oauthFailure)
+        {
+            fixture.Clock.Now = fixture.Clock.Now.AddHours(1);
+            fixture.OAuthStatus = status;
+        }
+        else
+            fixture.TalentsStatus = status;
+
+        var error = await Assert.ThrowsAsync<BlizzardApiException>(() => fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
+        Assert.Equal(status, error.StatusCode);
+        Assert.Equal(oauthFailure ? "OAuth" : "resource", error.Resource);
+        Assert.Equal(oauthFailure || status == HttpStatusCode.Unauthorized ? 2 : 1, fixture.OAuthCalls);
+
+        var calls = fixture.Requests.Count;
+        await Assert.ThrowsAsync<BlizzardApiException>(() => fixture.Source.GetRosterAsync(fixture.Token));
+        Assert.Equal(calls, fixture.Requests.Count);
+
+        fixture.Clock.Now = fixture.Clock.Now.AddSeconds(120);
+        fixture.OAuthStatus = HttpStatusCode.OK;
+        fixture.TalentsStatus = HttpStatusCode.OK;
+        Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+        Assert.NotNull(await fixture.Source.GetCharacterTalentsAsync(member, fixture.Token));
     }
 
     [Fact]
@@ -855,11 +1086,14 @@ public class BlizzardGuildRosterSourceTests
         public string ProfessionJson { get; set; } = Professions;
         public string CompletedQuestsJson { get; set; } = """{"character":{"id":1001},"quests":[]}""";
         public Func<string, string>? CompletedQuestsByPath { get; init; }
+        public string TalentsJson { get; set; } = Specializations;
+        public Func<CancellationToken, Task>? BeforeTalentsResponse { get; set; }
         public string MediaJson { get; set; } = CharacterMedia();
         public Func<CancellationToken, Task>? BeforeMediaResponse { get; set; }
         public HttpStatusCode ResourceStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode ProfessionStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode CompletedQuestsStatus { get; set; } = HttpStatusCode.OK;
+        public HttpStatusCode TalentsStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode MediaStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode OAuthStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode ClassStatus { get; set; } = HttpStatusCode.OK;
@@ -876,6 +1110,7 @@ public class BlizzardGuildRosterSourceTests
         public IEnumerable<Request> MediaRequests => Requests.Where(request => request.Path.EndsWith("/character-media", StringComparison.Ordinal));
         public IEnumerable<Request> CompletedQuestRequests =>
             Requests.Where(request => request.Path.EndsWith("/quests/completed", StringComparison.Ordinal));
+        public IEnumerable<Request> TalentRequests => Requests.Where(request => request.Path.EndsWith("/specializations", StringComparison.Ordinal));
         public BlizzardGuildRosterSource Source { get; }
         public RosterDiagnosticLogger<BlizzardApiClient> Logger { get; } = new();
         private readonly BlizzardApiClient _api;
@@ -925,6 +1160,12 @@ public class BlizzardGuildRosterSourceTests
                 var response = Response(CompletedQuestsStatus, CompletedQuestsByPath?.Invoke(request.RequestUri.AbsolutePath) ?? CompletedQuestsJson);
                 response.Content.Headers.LastModified = CompletedQuestsLastModified ?? response.Content.Headers.LastModified;
                 return response;
+            }
+            if (request.RequestUri.AbsolutePath.EndsWith("/specializations", StringComparison.Ordinal))
+            {
+                if (BeforeTalentsResponse is not null)
+                    await BeforeTalentsResponse(cancellationToken);
+                return Response(TalentsStatus, TalentsJson);
             }
             if (request.RequestUri.AbsolutePath.EndsWith("/character-media", StringComparison.Ordinal))
             {

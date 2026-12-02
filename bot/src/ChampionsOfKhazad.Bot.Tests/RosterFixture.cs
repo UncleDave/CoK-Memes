@@ -188,6 +188,8 @@ internal sealed class RosterFixture : IDisposable
         public RosterObservation Observation { get; set; } = null!;
         public Dictionary<string, ProfessionObservation?> Professions { get; } = [];
         public Uri? Portrait { get; set; }
+        public Task<CharacterTalents?> TalentResponse { get; set; } = Task.FromResult<CharacterTalents?>(null);
+        public List<string> TalentLookups { get; } = [];
         public int RosterReads { get; private set; }
         public int ProfessionReads { get; private set; }
         public int PortraitReads { get; private set; }
@@ -196,6 +198,7 @@ internal sealed class RosterFixture : IDisposable
         public Exception? PortraitFailure { get; set; }
         public Func<Task>? BeforeRead { get; set; }
         public Action? BeforeProfessionRead { get; set; }
+        public Func<CancellationToken, Task<Uri?>>? ReadPortrait { get; set; }
 
         public async Task<RosterObservation> GetRosterAsync(CancellationToken cancellationToken)
         {
@@ -224,7 +227,14 @@ internal sealed class RosterFixture : IDisposable
             PortraitReads++;
             if (PortraitFailure is not null)
                 throw PortraitFailure;
-            return Task.FromResult(Portrait);
+            return ReadPortrait?.Invoke(cancellationToken) ?? Task.FromResult(Portrait);
+        }
+
+        public Task<CharacterTalents?> GetCharacterTalentsAsync(RosterCharacter character, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            TalentLookups.Add(character.Key);
+            return TalentResponse;
         }
     }
 }

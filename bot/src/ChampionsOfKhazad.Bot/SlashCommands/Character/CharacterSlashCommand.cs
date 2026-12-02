@@ -106,6 +106,8 @@ public class CharacterSlashCommand(
 
         var embed = new EmbedBuilder().WithTitle(name).WithDescription(description).WithColor(ClassColour(character.ClassName));
         AddProfessionFields(embed, professions);
+        if (overview.Talents is { } talents)
+            embed.AddField("Talents", FormatTalents(talents));
         if (overview.PortraitUrl is { } portrait)
             embed.WithThumbnailUrl(portrait.AbsoluteUri);
         if (overview.IsMock)
@@ -168,7 +170,7 @@ public class CharacterSlashCommand(
             .GroupBy(row => row.Section, row => row.Text)
             .OrderBy(section => section.Key);
         foreach (var section in sections)
-            embed.AddField($"{section.Key} professions", FormatProfessionField(section));
+            embed.AddField($"{section.Key} professions", FormatFieldRows(section));
     }
 
     private static (ProfessionSection Section, string Text) FormatProfession(ProfessionSkill skill)
@@ -181,7 +183,16 @@ public class CharacterSlashCommand(
         return (section, $"`{rank}` {icon} **{RosterText.ProfessionLabel(skill.Name, skill.Specialization)}**");
     }
 
-    private static string FormatProfessionField(IEnumerable<string> rows)
+    private static string FormatTalents(CharacterTalents talents)
+    {
+        var active = FormatBuild(talents.Active);
+        return FormatFieldRows(talents.Alternate is { } alternate ? [$"**Active:** {active}", $"**Alternate:** {FormatBuild(alternate)}"] : [active]);
+
+        static string FormatBuild(TalentTreePoints[] trees) =>
+            trees.Length == 0 ? "No points recorded." : string.Join(" · ", trees.Select(tree => $"`{tree.Points}` {RosterText.Safe(tree.Name)}"));
+    }
+
+    private static string FormatFieldRows(IEnumerable<string> rows)
     {
         var text = string.Join('\n', rows);
         const int limit = EmbedFieldBuilder.MaxFieldValueLength;

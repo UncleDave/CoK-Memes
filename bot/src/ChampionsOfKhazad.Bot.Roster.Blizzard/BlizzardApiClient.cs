@@ -10,6 +10,7 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
 {
     internal const string InvalidQuestDocument = "completed_quest_document";
     private const string CompletedQuests = "completed_quests";
+    private const string Talents = "character_talents";
     private const int MaximumBodyBytes = 2 * 1024 * 1024;
     private const int MaximumCacheBytes = 16 * 1024 * 1024;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -18,10 +19,12 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
     private BlizzardAppToken? _token;
     private DateTimeOffset _blockedUntil;
     private DateTimeOffset _questsBlockedUntil;
+    private DateTimeOffset _talentsBlockedUntil;
 
     public async Task<BlizzardDocument> GetAsync(string path, string apiNamespace, CancellationToken cancellationToken)
     {
-        if (!path.StartsWith("/data/wow/", StringComparison.Ordinal) && !path.StartsWith("/profile/wow/character/", StringComparison.Ordinal))
+        var characterResource = path.StartsWith("/profile/wow/character/", StringComparison.Ordinal);
+        if (!path.StartsWith("/data/wow/", StringComparison.Ordinal) && !characterResource)
             throw new BlizzardApiException("Unexpected Blizzard resource path.");
         if (
             path.Contains('?')
@@ -38,6 +41,7 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
             : path.EndsWith("/roster", StringComparison.Ordinal) ? "roster"
             : path.EndsWith("/character-media", StringComparison.Ordinal) ? "character_media"
             : path.EndsWith("/quests/completed", StringComparison.Ordinal) ? CompletedQuests
+            : characterResource && path.EndsWith("/specializations", StringComparison.Ordinal) ? Talents
             : "static_data";
         var questRequest = resourceKind == CompletedQuests;
         var requestKind = resourceKind;
@@ -45,7 +49,7 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         try
         {
             var now = clock.GetUtcNow();
-            var blockedUntil = GetBlockedUntil(questRequest);
+            var blockedUntil = GetBlockedUntil(resourceKind);
             if (now < blockedUntil)
             {
                 logger?.LogDebug("Blizzard {ResourceKind} request skipped; backed off until {BlockedUntilUtc}", resourceKind, blockedUntil);
@@ -120,7 +124,7 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         catch (Exception)
         {
             var until = clock.GetUtcNow().AddSeconds(60);
-            BlockRequestsUntil(until, questOnly: requestKind == CompletedQuests);
+            BlockRequestsUntil(until, requestKind);
             logger?.LogWarning("Blizzard {ResourceKind} transport or JSON failure; backed off until {BlockedUntilUtc}", requestKind, until);
             throw new BlizzardApiException("Blizzard request failed or returned invalid diagnostic data; private response details were suppressed.");
         }
@@ -151,8 +155,8 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         var questRequest = resourceKind == CompletedQuests;
         var sharedFailure = resource == "OAuth" || response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Unauthorized;
         if (sharedFailure || (int)response.StatusCode >= 500 || (!questRequest && response.StatusCode == HttpStatusCode.Forbidden))
-            BlockRequestsUntil(until > now ? until : now.AddSeconds(60), questOnly: questRequest && !sharedFailure);
-        var blockedUntil = GetBlockedUntil(questRequest);
+            BlockRequestsUntil(until > now ? until : now.AddSeconds(60), sharedFailure ? null : resourceKind);
+        var blockedUntil = GetBlockedUntil(resourceKind);
         logger?.LogDebug(
             "Blizzard {ResourceKind} request failed with HTTP {StatusCode}; backed off until {BlockedUntilUtc}",
             resourceKind ?? resource,
@@ -162,15 +166,31 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         throw new BlizzardApiException($"Blizzard {resource} request returned HTTP {(int)response.StatusCode}.", response.StatusCode, resource);
     }
 
-    private DateTimeOffset GetBlockedUntil(bool questRequest) =>
-        questRequest && _questsBlockedUntil > _blockedUntil ? _questsBlockedUntil : _blockedUntil;
-
-    private void BlockRequestsUntil(DateTimeOffset until, bool questOnly)
+    private DateTimeOffset GetBlockedUntil(string? resourceKind)
     {
-        if (questOnly)
-            _questsBlockedUntil = until;
-        else
-            _blockedUntil = until;
+        var endpointBlockedUntil = resourceKind switch
+        {
+            CompletedQuests => _questsBlockedUntil,
+            Talents => _talentsBlockedUntil,
+            _ => default,
+        };
+        return endpointBlockedUntil > _blockedUntil ? endpointBlockedUntil : _blockedUntil;
+    }
+
+    private void BlockRequestsUntil(DateTimeOffset until, string? resourceKind)
+    {
+        switch (resourceKind)
+        {
+            case CompletedQuests:
+                _questsBlockedUntil = until;
+                break;
+            case Talents:
+                _talentsBlockedUntil = until;
+                break;
+            default:
+                _blockedUntil = until;
+                break;
+        }
     }
 
     private void LogCache(string resourceKind, string outcome, CachedDocument document, HttpResponseMessage? response) =>

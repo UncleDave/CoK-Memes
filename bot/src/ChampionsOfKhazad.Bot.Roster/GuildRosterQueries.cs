@@ -32,7 +32,8 @@ public class GuildRosterQueries(GuildRosterOptions options, GuildRosterService s
         var matches = FindCharacters(state.Characters, name);
         if (matches is not [var character])
             return overview with { Status = matches.Length == 0 ? "no_match" : "ambiguous_name" };
-        return overview with { Character = character, PortraitUrl = await service.TryGetPortraitAsync(character, cancellationToken) };
+        var (portrait, talents) = await service.TryGetCharacterProfileAsync(character, cancellationToken);
+        return overview with { Character = character, PortraitUrl = portrait, Talents = talents };
     }
 
     public async Task<RosterCharacterName[]> SuggestCharactersAsync(

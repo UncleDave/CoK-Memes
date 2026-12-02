@@ -11,4 +11,6 @@ public interface IGuildRosterSource
     Task<ProfessionObservation?> EnrichProfessionSpecializationsAsync(RosterCharacter character, CancellationToken cancellationToken) =>
         Task.FromResult<ProfessionObservation?>(null);
     Task<Uri?> GetCharacterPortraitAsync(RosterCharacter character, CancellationToken cancellationToken) => Task.FromResult<Uri?>(null);
+    Task<CharacterTalents?> GetCharacterTalentsAsync(RosterCharacter character, CancellationToken cancellationToken) =>
+        Task.FromResult<CharacterTalents?>(null);
 }

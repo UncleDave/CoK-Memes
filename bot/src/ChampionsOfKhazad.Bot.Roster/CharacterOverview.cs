@@ -9,4 +9,5 @@ public record CharacterOverview
     public bool LastRefreshFailed { get; init; }
     public RosterCharacter? Character { get; init; }
     public Uri? PortraitUrl { get; init; }
+    public CharacterTalents? Talents { get; init; }
 }

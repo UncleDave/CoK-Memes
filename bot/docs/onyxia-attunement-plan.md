@@ -62,10 +62,11 @@ sufficiently fresh quest list.
   reply. A failed refresh must not turn a roster into zero signups or be treated
   as evidence of non-completion. Label retained results when stale rather than
   advancing their freshness timestamp on a failed check.
-- Keep the integration read-only towards Raid Helper. Its [v4 event list docs](https://raid-helper.dev/documentation/api#get-events)
-  describe optional signups and notes, but our list client currently deserialises
-  pagination metadata only. The pilot needs to verify and read the actual signup
-  payload. It does not depend on restoring the [deregistered `/raids` command](raid-signups.md).
+- Keep the integration read-only towards Raid Helper. The [v4 event list](https://raid-helper.xyz/documentation/api#get-events)
+  uses `eventsOverall` and `eventsTransmitted`, which do not match the current
+  client model. The pilot needs to read `postedEvents` and verify the signup
+  payload requested with `IncludeSignUps`. The pilot can track a signup whether
+  or not it was created by [`/raids`](raid-signups.md).
 
 ## Before enabling it
 

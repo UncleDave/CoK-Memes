@@ -221,12 +221,8 @@ remain history. Do not relabel them as Horde or Forever events. Live stored lore
 is not migrated by deployment: review current identity and character facts using
 the lore editor, preserving historical context. The DM editor cannot rename entries.
 
-`/raids` is de-registered, including removal of an existing guild registration at
-startup. Its implementation remains for possible level-60 use. Before restoring
-it, confirm the Raid Helper template, raid title, reset day, time, duration,
-channels, mentions, and schedule: it still creates MoP Siege of Orgrimmar sign-ups
-and clears configured channel messages first. Add it back to `GuildCommands` only
-after that review; registration cleanup skips the command when it is enabled.
+`/raids` is registered for guild administrators by default. See
+[raid sign-ups](raid-signups.md) for the schedule and channel cleanup behavior.
 `/rip` has been removed separately; persisted character deaths are untouched.
 
 ## Rollout
@@ -241,8 +237,8 @@ after that review; registration cleanup skips the command when it is enabled.
    private specials draft. Do not publish a trial draft without normal approval.
 4. Review live permanent lore for current guild/member facts. Do not bulk-rewrite
    historical entries or purge the notebook, generated images, or death records.
-5. Check that `/raids` is absent after bot startup, while `/summarise` and `/suggest`
-   remain available.
+5. Confirm an administrator can see `/raids` after startup without invoking it.
+   `/summarise` and `/suggest` remain available.
 
 Domains, image URLs, Auth0 tenant, project/namespace names, Docker images, Azure
 resources, databases, and the repository name remain unchanged. Historical Gazette

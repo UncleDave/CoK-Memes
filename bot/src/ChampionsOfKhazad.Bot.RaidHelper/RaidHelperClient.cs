@@ -11,6 +11,9 @@ public class RaidHelperClient(HttpClient httpClient)
         return response ?? throw new ApplicationException("Failed to get events");
     }
 
-    public Task CreateEventAsync(ulong guildId, ulong channelId, CreateEventRequest request) =>
-        httpClient.PostAsJsonAsync($"v4/servers/{guildId}/channels/{channelId}/event", request);
+    public async Task CreateEventAsync(ulong guildId, ulong channelId, CreateEventRequest request)
+    {
+        using var response = await httpClient.PostAsJsonAsync($"v4/servers/{guildId}/channels/{channelId}/event", request);
+        response.EnsureSuccessStatusCode();
+    }
 }

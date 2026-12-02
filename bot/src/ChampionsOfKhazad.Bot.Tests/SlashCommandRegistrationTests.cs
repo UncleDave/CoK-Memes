@@ -7,7 +7,7 @@ public class SlashCommandRegistrationTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task RegistrationCreatesEnabledCommandsAndRemovesOnlyTheRetiredRaidSlashCommand(bool hasRaidCommand)
+    public async Task RaidCommandIsRegisteredForGuildAdministrators(bool hasRaidCommand)
     {
         var created = new List<string>();
         var deleted = new List<string>();
@@ -36,7 +36,10 @@ public class SlashCommandRegistrationTests
             {
                 if (method.Name == "CreateApplicationCommandAsync")
                 {
-                    var name = ((SlashCommandProperties)args![0]!).Name.Value;
+                    var properties = (SlashCommandProperties)args![0]!;
+                    var name = properties.Name.Value;
+                    if (name == "raids")
+                        Assert.Equal(GuildPermission.Administrator, properties.DefaultMemberPermissions.Value);
                     created.Add(name);
                     return Task.FromResult(Command(name));
                 }
@@ -48,7 +51,8 @@ public class SlashCommandRegistrationTests
 
         await SlashCommands.RegisterGuildCommandsAsync(guild);
 
-        Assert.Equal(["summarise"], created);
-        Assert.Equal(hasRaidCommand ? ["raids"] : Array.Empty<string>(), deleted);
+        Assert.Equal(["summarise", "raids"], created);
+        Assert.Empty(deleted);
+        Assert.DoesNotContain(SlashCommands.Raids, SlashCommands.GlobalCommands);
     }
 }

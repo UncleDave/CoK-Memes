@@ -5,6 +5,19 @@ namespace ChampionsOfKhazad.Bot.RaidHelper;
 public class CreateEventRequestAdvancedSettings
 {
     public ushort? Duration { get; set; }
+    public ushort? Limit { get; set; }
+
+    [JsonPropertyName("lock_at_limit")]
+    public bool? LockAtLimit { get; set; }
+
+    [JsonPropertyName("bench_overflow")]
+    public bool? BenchOverflow { get; set; }
+
+    [JsonPropertyName("queue_bench")]
+    public bool? QueueBench { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Image { get; set; }
 
     [JsonPropertyName("font_style")]
     public ushort? FontStyle { get; set; }

@@ -2,7 +2,14 @@
 
 namespace ChampionsOfKhazad.Bot;
 
-public record RaidsSlashCommandRaid(ulong ChannelId, DayOfWeek DayOfWeek);
+public record RaidsSlashCommandRaid(
+    ulong ChannelId,
+    DayOfWeek DayOfWeek,
+    string Title,
+    string TemplateId,
+    string? DescriptionNote = null,
+    string? ImageUrl = null
+);
 
 public class RaidsSlashCommandOptions
 {

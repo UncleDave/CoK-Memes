@@ -9,7 +9,7 @@ public static class SlashCommands
     public static readonly SlashCommand Raids = new(
         new SlashCommandBuilder()
             .WithName("raids")
-            .WithDescription("Clear the Sunday/Monday sign up channels and create new raid sign ups")
+            .WithDescription("Clear the configured raid sign-up channels and create new raid sign-ups")
             .WithDefaultMemberPermissions(GuildPermission.Administrator)
             .Build(),
         command => new RaidsSlashCommandExecuted(command),
@@ -32,7 +32,7 @@ public static class SlashCommands
         command => command.DeferAsync()
     );
 
-    public static readonly SlashCommand[] GuildCommands = [Summarise];
+    public static readonly SlashCommand[] GuildCommands = [Summarise, Raids];
 
     public static readonly SlashCommand Leaderboard = new(
         new SlashCommandBuilder()
@@ -78,18 +78,13 @@ public static class SlashCommands
         foreach (var command in rosterEnabled ? GuildCommands.Concat(RosterCommands) : GuildCommands)
             await guild.CreateApplicationCommandAsync(command.Properties);
 
-        // Creating enabled commands does not remove existing Discord registrations.
-        // Retain retired/optional handlers locally, but remove their own disabled slash registrations.
-        if (!GuildCommands.Contains(Raids) || !rosterEnabled)
+        if (!rosterEnabled)
         {
             foreach (var command in await guild.GetApplicationCommandsAsync())
             {
                 if (
                     command.Type == ApplicationCommandType.Slash
-                    && (
-                        (!GuildCommands.Contains(Raids) && command.Name == Raids.Properties.Name.Value)
-                        || (!rosterEnabled && RosterCommands.Any(rosterCommand => rosterCommand.Properties.Name.Value == command.Name))
-                    )
+                    && RosterCommands.Any(rosterCommand => rosterCommand.Properties.Name.Value == command.Name)
                 )
                     await command.DeleteAsync();
             }

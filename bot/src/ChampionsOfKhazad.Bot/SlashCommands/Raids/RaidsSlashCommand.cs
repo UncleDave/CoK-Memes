@@ -1,4 +1,5 @@
-﻿using ChampionsOfKhazad.Bot.RaidHelper;
+﻿using System.Globalization;
+using ChampionsOfKhazad.Bot.RaidHelper;
 using Discord;
 using MediatR;
 using Microsoft.Extensions.Logging;
@@ -13,6 +14,9 @@ public class RaidsSlashCommand(
     ILogger<RaidsSlashCommand> logger
 ) : INotificationHandler<RaidsSlashCommandExecuted>
 {
+    private const ushort RaidHelperDefaultSignupLimit = 9999;
+    private static readonly TimeZoneInfo RaidTimeZone = TimeZoneInfo.FindSystemTimeZoneById("Europe/Copenhagen");
+
     private static readonly string[] RaidNames =
     [
         "Prepare To Wipe Edition",
@@ -60,6 +64,8 @@ public class RaidsSlashCommand(
         "The Quest For The Magic Wrist",
         "PØLSE!",
         "Tariff Edition",
+        "Shoes Off Edition",
+        "Mage Needing All The Gear Edition",
         "Brought to you by Raid: Shadow Legends",
         "Brought to you by the letter 'R'",
         "Sponsored by NordVPN",
@@ -111,14 +117,8 @@ public class RaidsSlashCommand(
             logger.LogError(e, "Error clearing channels for new raids");
         }
 
-        const DayOfWeek resetDay = DayOfWeek.Wednesday;
-        var firstRaidDayOfWeek = options.Value.Raids.Min(x => x.DayOfWeek.Offset(resetDay));
-        var dayOfWeek = DateTime.Now.DayOfWeek.Offset(resetDay);
-        var dateOffset = dayOfWeek >= firstRaidDayOfWeek ? 7 - (int)dayOfWeek : 0;
-
-        var createRaidTasks = options.Value.Raids.Select(x =>
-            CreateRaidAsync(command.User.Id, x.ChannelId, DateTime.Now.NextDayOfWeek(x.DayOfWeek, dateOffset))
-        );
+        var createRaidTasks = BuildRaidRequests(command.User.Id, options.Value, DateTimeOffset.UtcNow)
+            .Select(raid => raidHelperClient.CreateEventAsync(botContext.Guild.Id, raid.ChannelId, raid.Request));
 
         await Task.WhenAll(createRaidTasks);
     }
@@ -136,25 +136,51 @@ public class RaidsSlashCommand(
         await Task.WhenAll(deletionTasks);
     }
 
-    private async Task CreateRaidAsync(ulong userId, ulong channelId, DateTime date)
+    internal static IEnumerable<(ulong ChannelId, CreateEventRequest Request)> BuildRaidRequests(
+        ulong userId,
+        RaidsSlashCommandOptions options,
+        DateTimeOffset now
+    )
     {
-        var request = new CreateEventRequest
-        {
-            LeaderId = userId.ToString(),
-            TemplateId = "wowmop",
-            Date = date.ToShortDateString(),
-            Time = "19:30",
-            Title = $"Siege of Orgrimmar: {RandomUtils.PickRandom(RaidNames)}",
-            Description = RandomUtils.PickRandom(RaidDescriptions),
-            AdvancedSettings = new CreateEventRequestAdvancedSettings
-            {
-                Duration = 210,
-                FontStyle = 0,
-                TentativeEmote = "remove",
-                Mentions = string.Join(',', options.Value.Mentions),
-            },
-        };
+        const DayOfWeek resetDay = DayOfWeek.Wednesday;
+        var today = TimeZoneInfo.ConvertTime(now, RaidTimeZone).Date;
+        var firstRaidDayOfWeek = options.Raids.Min(x => x.DayOfWeek.Offset(resetDay));
+        var dayOfWeek = today.DayOfWeek.Offset(resetDay);
+        var dateOffset = dayOfWeek >= firstRaidDayOfWeek ? 7 - (int)dayOfWeek : 0;
 
-        await raidHelperClient.CreateEventAsync(botContext.Guild.Id, channelId, request);
+        foreach (var raid in options.Raids)
+        {
+            var localStart = today.NextDayOfWeek(raid.DayOfWeek, dateOffset).Add(new TimeSpan(19, 30, 0));
+            var utcStart = TimeZoneInfo.ConvertTimeToUtc(localStart, RaidTimeZone);
+            var timestamp = new DateTimeOffset(utcStart).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture);
+            var description = RandomUtils.PickRandom(RaidDescriptions);
+            if (!string.IsNullOrWhiteSpace(raid.DescriptionNote))
+                description += $"\n\n{raid.DescriptionNote}";
+
+            yield return (
+                raid.ChannelId,
+                new CreateEventRequest
+                {
+                    LeaderId = userId.ToString(),
+                    TemplateId = raid.TemplateId,
+                    Date = timestamp,
+                    Time = timestamp,
+                    Title = $"{raid.Title}: {RandomUtils.PickRandom(RaidNames)}",
+                    Description = description,
+                    AdvancedSettings = new CreateEventRequestAdvancedSettings
+                    {
+                        Duration = 210,
+                        Limit = RaidHelperDefaultSignupLimit,
+                        LockAtLimit = false,
+                        BenchOverflow = false,
+                        QueueBench = false,
+                        Image = raid.ImageUrl,
+                        FontStyle = 0,
+                        TentativeEmote = "remove",
+                        Mentions = string.Join(',', options.Mentions),
+                    },
+                }
+            );
+        }
     }
 }

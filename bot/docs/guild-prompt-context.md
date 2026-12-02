@@ -38,12 +38,11 @@ evidence used to distinguish them from historical activity. Existing stored lore
 rewritten by changing these prompts; update relevant entries through the
 [DM lore editor](permanent-lore-editor.md).
 
-The DM editor updates stored lore, not code-defined prompt context. Raid-name/description
-lists, summon jokes, configured event/follower targets, and the independent Leaf site
-are also unchanged. `/raids` is no longer registered, and startup removes its existing
-guild slash-command registration. Its MoP implementation and settings are retained,
-not adapted to Forever. Other scheduled events are unchanged. Notebook discovery/review and DM editing use expansion-neutral tasks
-and do not contain a separate MoP/Classic guild identity to replace.
+The DM editor updates stored lore, not code-defined prompt context.
+[Raid sign-up settings](raid-signups.md), summon jokes, configured event/follower
+targets, and the independent Leaf site are separate from prompt context. Notebook
+discovery/review and DM editing use expansion-neutral tasks and do not contain a
+separate MoP/Classic guild identity to replace.
 
 Tests exercise model-request assembly for every Lorekeeper temperament and the five
 conversation follower personalities: runtime author substitution, selected temperament,

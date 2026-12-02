@@ -12,7 +12,7 @@ public class GuildRosterConfigurationTests
     public async Task EnvironmentDestinationsUseLiveGuildDefaultsAndTheDisableSwitchStopsAllWork(string environment, ulong channel, ulong guild)
     {
         var configuration = new ConfigurationBuilder()
-            .SetBasePath(Path.Combine(AppContext.BaseDirectory, "RosterConfiguration"))
+            .SetBasePath(Path.Combine(AppContext.BaseDirectory, "BotConfiguration"))
             .AddJsonFile("appsettings.json")
             .AddJsonFile($"appsettings.{environment}.json")
             .Build();

@@ -58,7 +58,7 @@ public class DiscordRosterTests
             }
         );
         await SlashCommands.RegisterGuildCommandsAsync(guild, enabled);
-        Assert.Equal(enabled ? ["summarise", "leaderboard", "character"] : new[] { "summarise" }, created);
+        Assert.Equal(enabled ? ["summarise", "raids", "leaderboard", "character"] : new[] { "summarise", "raids" }, created);
         Assert.Equal(enabled ? [] : new[] { "leaderboard:Slash", "character:Slash" }, deleted);
         Assert.DoesNotContain(SlashCommands.Character, SlashCommands.GlobalCommands);
     }

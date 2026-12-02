@@ -1,26 +1,37 @@
 # Raid sign-ups
 
-`/raids` is de-registered independently of the guild rebrand. At startup, the bot
-registers enabled guild commands and removes its existing `/raids` slash-command
-registration, if present. The optional roster feature separately manages its own
-`/leaderboard` slash registration according to `GuildRoster:Enabled`. Other
-unrelated command names and command types are not removed.
-`/summarise` and `/suggest` remain registered.
+`/raids` is registered in the configured Discord guild with Administrator as the
+default permission. Running it clears recent messages from the configured sign-up
+channels before creating new events. Raid-Helper HTTP rejections are logged;
+cleared messages are not restored.
 
-The command definition, handler, Raid Helper client, configuration, and old raid
-jokes remain in the codebase for possible level-60 use. No channels or sign-ups
-are cleared by de-registering the command.
+The [Forever raid](https://worldofwarcraft.blizzard.com/en-us/news/24303009)
+sign-ups are set for 19:30 `Europe/Copenhagen` and 210 minutes. A Wednesday run
+targets the following Wednesday and Thursday:
 
-## Before restoring the command
+- **Wednesday:** The Barrow Deeps (10 players).
+- **Thursday:** Hyjal Summit (20 players), followed by Onyxia only if time allows.
+  The Thursday description is a note, not a separate Onyxia sign-up.
 
-The retained implementation is not configured for Forever. Review all of:
+Both sign-ups use **WoW: Forever (R)** (`wowforever`). Titles include `10m` or
+`20m` before a rotating joke. Descriptions have a rotating joke followed by any
+configured note. Each embed uses the corresponding image from Blizzard's raid
+overview. Sizes are descriptive: sign-ups stay open and officers pick the
+roster and bench. Base titles, templates, notes, and image URLs are in
+`appsettings.json`; channel IDs and role mentions are configured per environment.
 
-- Raid Helper template (`wowmop`) and raid title (Siege of Orgrimmar).
-- Wednesday reset assumption, Sunday/Monday raid days, and 19:30 start time.
-- The 210-minute duration, configured channels, role mentions, and permissions.
+## Raid-Helper request settings
 
-The handler clears configured sign-up channel messages before creating events.
-Review that destructive behavior before making the command available again.
+The client uses the [v4 create-event endpoint](https://raid-helper.xyz/documentation/api#post-event)
+with the raw server key in `Authorization`. The handler selects the raid dates in
+Copenhagen time and sends the same Unix timestamp string in both `date` and `time`,
+so it does not depend on Raid-Helper's configured date format.
 
-Once it is ready, add `SlashCommands.Raids` back to `GuildCommands`. Startup cleanup
-skips the raid command when it is enabled there.
+The request uses Raid-Helper's default display limit (`9999`) and sets
+`lock_at_limit`, `bench_overflow`, and `queue_bench` to `false` so inherited
+settings do not close sign-ups at total capacity or automatically bench or queue
+people. Existing eligibility rules, role-specific limits, and deadlines still apply.
+
+To test without clearing messages, POST the generated requests directly to the
+Development guild's sign-up channels. Check `startTime` and `advancedSettings`
+on the [event detail endpoint](https://raid-helper.xyz/documentation/api#get-event).

@@ -21,7 +21,7 @@
   <ItemGroup>
     <Content
       Include="..\ChampionsOfKhazad.Bot\appsettings*.json"
-      Link="RosterConfiguration\%(Filename)%(Extension)"
+      Link="BotConfiguration\%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
     />
   </ItemGroup>

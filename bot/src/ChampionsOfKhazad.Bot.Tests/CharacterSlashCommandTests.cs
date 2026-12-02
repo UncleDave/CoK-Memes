@@ -25,6 +25,8 @@ public class CharacterSlashCommandTests
                     {
                         MaxSkill = null,
                     },
+                    Professions(300, id: "186", name: "Mining").Skills.Single(),
+                    Professions(300, id: "129", name: "First Aid").Skills.Single(),
                     .. professions.Skills,
                 ],
             }
@@ -44,15 +46,27 @@ public class CharacterSlashCommandTests
         Assert.Null(text);
         var embed = Assert.IsType<Embed>(overview, exactMatch: false);
         Assert.Equal("Borin Ironhide", embed.Title);
-        Assert.Equal("**Level 60 Shaman**\nMock Guild", embed.Description);
+        Assert.Equal("**Level 60 Shaman**", embed.Description);
         Assert.Equal(new Color(0x0070DEu), embed.Color);
         Assert.Equal(fixture.Source.Portrait.AbsoluteUri, embed.Thumbnail?.Url);
         Assert.Equal("Mock roster", embed.Author?.Name);
         Assert.Equal("Last checked", embed.Footer?.Text);
         Assert.Equal(professionCheck, embed.Timestamp);
-        var field = Assert.Single(embed.Fields);
-        Assert.Equal("Professions", field.Name);
-        Assert.Equal("**Alchemy** · 300/300\n**Cooking** · 225\n**Fishing** · Rank unknown", field.Value);
+        Assert.Collection(
+            embed.Fields,
+            primary =>
+            {
+                Assert.Equal("Primary professions", primary.Name);
+                Assert.False(primary.Inline);
+                Assert.Equal(["`300/300` 🧪 **Alchemy**", "`300/300` ⛏️ **Mining**"], primary.Value.Split('\n'));
+            },
+            secondary =>
+            {
+                Assert.Equal("Secondary professions", secondary.Name);
+                Assert.False(secondary.Inline);
+                Assert.Equal(["`225` 🍳 **Cooking**", "`300/300` 🩹 **First Aid**", "`Unknown` 🎣 **Fishing**"], secondary.Value.Split('\n'));
+            }
+        );
         Assert.Equal(2, fixture.Source.RosterReads);
         Assert.Equal(0, fixture.Source.ProfessionReads);
         Assert.Equal(1, fixture.Source.PortraitReads);
@@ -61,7 +75,7 @@ public class CharacterSlashCommandTests
     [Theory]
     [InlineData(null)]
     [InlineData(5301)]
-    public async Task CharacterSheetShowsTheSpecializationNameAndTheBaseSkillRank(int? unlockQuestId)
+    public async Task CharacterSheetShowsTheSpecializationWithTheBaseProfessionGroupIconAndRank(int? unlockQuestId)
     {
         using var fixture = new RosterFixture();
         var professions = Professions(265, id: "164", name: "Blacksmithing");
@@ -74,7 +88,9 @@ public class CharacterSlashCommandTests
 
         Assert.Null(text);
         var embed = Assert.IsType<Embed>(overview, exactMatch: false);
-        Assert.Equal("**Armorsmithing** · 265/300", Assert.Single(embed.Fields).Value);
+        var field = Assert.Single(embed.Fields);
+        Assert.Equal("Primary professions", field.Name);
+        Assert.Equal("`265/300` 🔨 **Armorsmithing**", field.Value);
     }
 
     [Theory]
@@ -115,7 +131,7 @@ public class CharacterSlashCommandTests
         var (_, overview) = await RunCommandAsync(fixture);
         var embed = Assert.IsType<Embed>(overview, exactMatch: false);
         Assert.Contains("Roster and profession checks failed. Showing retained data.", embed.Description);
-        Assert.Equal("**Alchemy** · 150/300", Assert.Single(embed.Fields).Value);
+        Assert.Equal("`150/300` 🧪 **Alchemy**", Assert.Single(embed.Fields).Value);
         Assert.Equal(professionCheck, embed.Timestamp);
     }
 
@@ -188,10 +204,11 @@ public class CharacterSlashCommandTests
         Assert.StartsWith(@"\*\*", embed.Title);
         Assert.InRange(embed.Title.Length, 1, EmbedBuilder.MaxTitleLength);
         var field = Assert.Single(embed.Fields);
-        Assert.Contains("@\u200beveryone", field.Value);
+        Assert.Equal("Other professions", field.Name);
+        Assert.StartsWith("`74/300` 🔹 **@\u200beveryone", field.Value);
         Assert.Contains(@"\_\_", field.Value);
         Assert.InRange(field.Value.Length, 1, EmbedFieldBuilder.MaxFieldValueLength);
-        Assert.EndsWith("\n…", field.Value);
+        Assert.EndsWith("**\n…", field.Value);
     }
 
     private static async Task<(string? Text, Embed? Embed)> RunCommandAsync(RosterFixture fixture, string name = "Borin Ironhide", ulong guildId = 50)

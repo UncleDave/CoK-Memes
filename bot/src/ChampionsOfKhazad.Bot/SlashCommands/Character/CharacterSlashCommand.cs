@@ -85,7 +85,7 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
         var name = RosterText.Safe(character.FullName);
         if (name.Length > EmbedBuilder.MaxTitleLength)
             name = RosterText.Safe(Shorten(character.FullName, EmbedBuilder.MaxTitleLength / 2));
-        var description = $"**Level {character.Level} {RosterText.Safe(character.ClassName)}**\n{RosterText.Safe(overview.GuildName)}";
+        var description = $"**Level {character.Level} {RosterText.Safe(character.ClassName)}**";
         var professions = character.Professions;
         var hasProfessionData = professions is { Complete: true } || professions?.Skills.Length > 0;
         var warning = (overview.LastRefreshFailed, hasProfessionData && character.ProfessionRefreshFailed) switch
@@ -98,11 +98,8 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
         if (warning is not null)
             description += $"\n\n*{warning}*";
 
-        var embed = new EmbedBuilder()
-            .WithTitle(name)
-            .WithDescription(description)
-            .WithColor(ClassColour(character.ClassName))
-            .AddField("Professions", FormatProfessions(professions));
+        var embed = new EmbedBuilder().WithTitle(name).WithDescription(description).WithColor(ClassColour(character.ClassName));
+        AddProfessionFields(embed, professions);
         if (overview.PortraitUrl is { } portrait)
             embed.WithThumbnailUrl(portrait.AbsoluteUri);
         if (overview.IsMock)
@@ -119,27 +116,61 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
         return embed.Build();
     }
 
-    private static string FormatProfessions(ProfessionObservation? professions)
+    private static void AddProfessionFields(EmbedBuilder embed, ProfessionObservation? professions)
     {
-        if (professions is null || professions.Skills.Length == 0)
-            return professions is { Complete: true } ? "No professions recorded." : "Not available.";
-        var text = string.Join(
-            '\n',
-            professions
-                .Skills.OrderBy(skill => skill.Name, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(skill => skill.Tier, StringComparer.Ordinal)
-                .Select(skill =>
-                {
-                    var rank =
-                        skill.Skill is not { } current ? "Rank unknown"
-                        : skill.MaxSkill is { } max ? $"{current}/{max}"
-                        : current.ToString();
-                    return $"**{RosterText.ProfessionLabel(skill.Name, skill.Specialization)}** · {rank}";
-                })
-        );
-        const int limit = EmbedFieldBuilder.MaxFieldValueLength;
-        return text.Length <= limit ? text : text[..text.LastIndexOf('\n', limit - 2)] + "\n…";
+        if (professions?.Skills is not { Length: > 0 } skills)
+        {
+            embed.AddField("Professions", professions is { Complete: true } ? "No professions recorded." : "Not available.");
+            return;
+        }
+
+        var sections = skills
+            .OrderBy(skill => skill.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(skill => skill.Tier, StringComparer.Ordinal)
+            .Select(FormatProfession)
+            .GroupBy(row => row.Section, row => row.Text)
+            .OrderBy(section => section.Key);
+        foreach (var section in sections)
+            embed.AddField($"{section.Key} professions", FormatProfessionField(section));
     }
+
+    private static (ProfessionSection Section, string Text) FormatProfession(ProfessionSkill skill)
+    {
+        var (section, icon) = ProfessionDisplay(skill.Id);
+        var rank =
+            skill.Skill is not { } current ? "Unknown"
+            : skill.MaxSkill is { } max ? $"{current}/{max}"
+            : current.ToString();
+        return (section, $"`{rank}` {icon} **{RosterText.ProfessionLabel(skill.Name, skill.Specialization)}**");
+    }
+
+    private static string FormatProfessionField(IEnumerable<string> rows)
+    {
+        var text = string.Join('\n', rows);
+        const int limit = EmbedFieldBuilder.MaxFieldValueLength;
+        if (text.Length <= limit)
+            return text;
+        var lastBreak = text.LastIndexOf('\n', limit - 2);
+        return lastBreak < 0 ? "…" : text[..lastBreak] + "\n…";
+    }
+
+    private static (ProfessionSection Section, string Icon) ProfessionDisplay(string id) =>
+        id switch
+        {
+            "164" => (ProfessionSection.Primary, "🔨"),
+            "165" => (ProfessionSection.Primary, "🥾"),
+            "171" => (ProfessionSection.Primary, "🧪"),
+            "182" => (ProfessionSection.Primary, "🌿"),
+            "186" => (ProfessionSection.Primary, "⛏️"),
+            "197" => (ProfessionSection.Primary, "🧵"),
+            "202" => (ProfessionSection.Primary, "⚙️"),
+            "333" => (ProfessionSection.Primary, "✨"),
+            "393" => (ProfessionSection.Primary, "🐾"),
+            "129" => (ProfessionSection.Secondary, "🩹"),
+            "185" => (ProfessionSection.Secondary, "🍳"),
+            "356" => (ProfessionSection.Secondary, "🎣"),
+            _ => (ProfessionSection.Other, "🔹"),
+        };
 
     private static string Shorten(string value, int limit) =>
         value.Length <= limit ? value : value[..(char.IsHighSurrogate(value[limit - 2]) ? limit - 2 : limit - 1)] + "…";
@@ -160,4 +191,11 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
                 _ => 0x64748Bu,
             }
         );
+
+    private enum ProfessionSection
+    {
+        Primary,
+        Secondary,
+        Other,
+    }
 }

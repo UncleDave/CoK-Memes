@@ -218,7 +218,8 @@ only the recipe tool's explicit matches do. Neither establishes ownership or eve
 
 ### Character overview
 
-`/character name:` posts a read-only embed in the same guild as `/leaderboard`.
+`/character name:` posts a read-only embed in the same guild as `/leaderboard`
+and only looks up current members of the configured guild.
 Type an in-game name to get up to 25 suggestions from the current cached roster.
 A typed full name takes precedence over partial matches; an ambiguous name
 requires a choice. A selected character is matched by identity, so a departure
@@ -227,7 +228,12 @@ Autocomplete reads only character names and identity fields from the accepted
 MongoDB snapshot. Suggestions are labelled by name; identical names are
 numbered. It returns no choices if the lookup exceeds one second.
 
-The card shows the full name, class colour, level, guild, and known professions.
+The card shows the full name, class colour, level, and known professions without
+repeating the guild name. Professions are grouped into Primary and Secondary
+sections, with unrecognised profession IDs under Other. Empty sections are
+omitted. Each line starts with the rank so the numbers line up. The base
+profession ID determines the section and icon even when the name shows a
+specialisation.
 Unknown ranks and unavailable professions are distinct from known empty data.
 `Last checked` uses the older of the roster and profession checks if both are
 shown and dated, or the roster check alone if no profession data is shown.

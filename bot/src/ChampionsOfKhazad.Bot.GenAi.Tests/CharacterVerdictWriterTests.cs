@@ -39,7 +39,8 @@ public class CharacterVerdictWriterTests
         Assert.Equal(Constants.DefaultCompletionsModel, options.ModelId);
         Assert.Equal(ReasoningEffort.None, options.Reasoning?.Effort);
         Assert.InRange(options.MaxOutputTokens.GetValueOrDefault(), 1, 256);
-        Assert.Same(ChatResponseFormat.Text, options.ResponseFormat);
+        var schema = Assert.IsType<ChatResponseFormatJson>(options.ResponseFormat).Schema!.Value;
+        Assert.Equal(["hook", "quip"], schema.GetProperty("required").EnumerateArray().Select(property => property.GetString()));
         Assert.Empty(options.Tools ?? []);
         Assert.Null(options.ConversationId);
 
@@ -78,6 +79,17 @@ public class CharacterVerdictWriterTests
         Assert.Equal(originalPraise[1].Text, originalRoast[1].Text);
     }
 
+    [Fact]
+    public async Task ACardWithoutStatsSendsOnlyItsNameAndClassLine()
+    {
+        var client = new CapturingClient(TextResponse(Verdict));
+        var card = new CharacterVerdictCard("Needlehand", "Level 60 Rogue", new Dictionary<string, string>());
+        await new CharacterVerdictWriter(client).WriteAsync(card, praise: false, TestContext.Current.CancellationToken);
+
+        using var data = JsonDocument.Parse(Assert.Single(client.Requests).Messages[1].Text);
+        Assert.Equal(["levelAndClass", "name"], data.RootElement.EnumerateObject().Select(property => property.Name).Order());
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData(" \u2002 ")]
@@ -94,14 +106,47 @@ public class CharacterVerdictWriterTests
     }
 
     [Theory]
-    [InlineData(178, true)]
-    [InlineData(179, false)]
+    [InlineData(108, true)]
+    [InlineData(109, false)]
     public async Task VerdictLengthIsBoundedInUtf16(int prefixLength, bool accepted)
     {
         var text = new string('a', prefixLength) + "🪓";
         var writer = new CharacterVerdictWriter(new CapturingClient(TextResponse(text)));
 
         Assert.Equal(accepted ? text : null, await writer.WriteAsync(Card, praise: false, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("Level 31 warrior. The pan never stood a chance.")]
+    [InlineData("80/150 Blacksmithing and still can't fix that pan.")]
+    [InlineData("Level eighteen rogue. The shadows would like a word.")]
+    [InlineData("Thirty-one points in Retribution and still hits like a wet anvil.")]
+    public async Task StatReadbacksAreNotShownAsVerdicts(string text)
+    {
+        var writer = new CharacterVerdictWriter(new CapturingClient(TextResponse(text)));
+
+        Assert.Null(await writer.WriteAsync(Card, praise: false, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task WordyReadbacksAreOmittedEvenWhenTheyFitTheCharacterLimit()
+    {
+        const string text = "He digs up the rocks and makes the gear and wraps the wounds but the pan still always wins.";
+        var writer = new CharacterVerdictWriter(new CapturingClient(TextResponse(text)));
+
+        Assert.Null(await writer.WriteAsync(Card, praise: false, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData("Unstructured reply")]
+    [InlineData("""{"hook":"31 Warrior"}""")]
+    [InlineData("""{"hook":"31 Warrior","quip":31}""")]
+    [InlineData("""{"hook":"31 Warrior","quip":"Oops \uD800"}""")]
+    public async Task AReplyWithoutATextPunchlineIsOmitted(string reply)
+    {
+        var client = new CapturingClient(new ChatResponse(new ChatMessage(ChatRole.Assistant, reply)));
+
+        Assert.Null(await new CharacterVerdictWriter(client).WriteAsync(Card, praise: true, TestContext.Current.CancellationToken));
     }
 
     [Fact]
@@ -135,7 +180,7 @@ public class CharacterVerdictWriterTests
     {
         var response = new ChatResponse([
             new(ChatRole.Assistant, [new TextReasoningContent("Reasoning about the card.")]),
-            new(ChatRole.Assistant, Verdict),
+            new(ChatRole.Assistant, ReplyJson(Verdict)),
         ]);
         var writer = new CharacterVerdictWriter(new CapturingClient(response));
 
@@ -143,7 +188,9 @@ public class CharacterVerdictWriterTests
     }
 
     private static ChatResponse TextResponse(string text, ChatFinishReason? finishReason = null) =>
-        new(new ChatMessage(ChatRole.Assistant, text)) { FinishReason = finishReason };
+        new(new ChatMessage(ChatRole.Assistant, ReplyJson(text))) { FinishReason = finishReason };
+
+    private static string ReplyJson(string quip) => JsonSerializer.Serialize(new { hook = "Level 31 Warrior with 300/300 Tailoring", quip });
 
     private sealed class CapturingClient(ChatResponse response) : IChatClient
     {

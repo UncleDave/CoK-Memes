@@ -256,11 +256,12 @@ OAuth and rate limits remain shared. See the
 [live observations](forever-api-research.md#character-talents--2-december-2026).
 
 A successful card may end with a live **Grub’s verdict**. A fair coin chooses
-genuine praise or a sharp roast of the character, never of the player. The model
-can play on the in-game name and gets only the displayed name, level/class, and
-available stat fields, with no portrait URL, Discord identity, history, lore,
-or tools. A timeout after three seconds or a failed or unusable reply leaves the
-sheet and freshness footer unchanged.
+over-the-top praise or a savage roast of the in-game character. Only the short
+punchline is shown; the model's setup is discarded and the numbers stay on the
+card. Name wordplay is optional. The model receives only the displayed name,
+level/class and available stats, with no portrait URL, Discord identity, history,
+lore or tools. A timeout after three seconds or a failed or unusable reply
+leaves the sheet and freshness footer unchanged.
 
 ### Recipe lookup
 

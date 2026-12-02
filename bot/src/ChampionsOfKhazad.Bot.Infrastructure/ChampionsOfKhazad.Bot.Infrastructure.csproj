@@ -3,8 +3,10 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Pulumi" Version="3.114.2" />
-    <PackageReference Include="Pulumi.AzureNative" Version="3.28.0" />
-    <PackageReference Include="Pulumi.Docker" Version="5.2.0" />
+    <!-- Pulumi still restores a vulnerable OpenTelemetry version by default. -->
+    <PackageReference Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.20.1" />
+    <PackageReference Include="Pulumi" Version="3.121.0" />
+    <PackageReference Include="Pulumi.AzureNative" Version="3.32.0" />
+    <PackageReference Include="Pulumi.Docker" Version="5.3.0" />
   </ItemGroup>
 </Project>

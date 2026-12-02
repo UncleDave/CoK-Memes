@@ -11,11 +11,7 @@ public class RosterMongoIntegrationTests
     [Fact(Skip = "Set COK_ROSTER_MONGO_TEST_CONNECTION to a disposable local Mongo instance.", SkipUnless = nameof(HasLocalMongo))]
     public async Task RealMongoPersistsRosterAndUniquePendingSentNoticesAcrossStoreRecreation()
     {
-        var connection = Environment.GetEnvironmentVariable("COK_ROSTER_MONGO_TEST_CONNECTION")!;
-        var servers = MongoUrl.Create(connection).Servers.ToArray();
-        Assert.NotEmpty(servers);
-        Assert.All(servers, server => Assert.Contains(server.Host, new[] { "localhost", "127.0.0.1", "::1" }));
-        var client = new MongoClient(connection);
+        var client = ConnectToLocalMongo();
         var databaseName = "roster_validation_" + Guid.NewGuid().ToString("N");
         var token = TestContext.Current.CancellationToken;
         try
@@ -52,7 +48,7 @@ public class RosterMongoIntegrationTests
             Assert.Single(await notices.GetPendingAsync(service.ScopeId, token));
             Assert.False(await store.TrySaveAsync(initial, token));
 
-            var restartedDatabase = new MongoClient(connection).GetDatabase(databaseName);
+            var restartedDatabase = ConnectToLocalMongo().GetDatabase(databaseName);
             var restarted = new MongoRosterStore(restartedDatabase.GetCollection<RosterState>("rosters"));
             var restartedNotices = new MongoRosterNoticeStore(restartedDatabase.GetCollection<RosterNotice>("notices"));
             Assert.Equal(20, Assert.Single((await restarted.GetAsync(service.ScopeId, token))!.Characters).Level);
@@ -96,5 +92,53 @@ public class RosterMongoIntegrationTests
         {
             await client.DropDatabaseAsync(databaseName, CancellationToken.None);
         }
+    }
+
+    [Fact(Skip = "Set COK_ROSTER_MONGO_TEST_CONNECTION to a disposable local Mongo instance.", SkipUnless = nameof(HasLocalMongo))]
+    public async Task RealMongoNameProjectionKeepsStableAndNameOnlyIdentities()
+    {
+        var client = ConnectToLocalMongo();
+        var databaseName = "roster_validation_" + Guid.NewGuid().ToString("N");
+        var token = TestContext.Current.CancellationToken;
+        try
+        {
+            var store = new MongoRosterStore(client.GetDatabase(databaseName).GetCollection<RosterState>("rosters"));
+            var snapshot = new RosterState
+            {
+                Id = "accepted",
+                ObservedAtUtc = DateTime.UtcNow,
+                LastRefreshFailed = true,
+                Characters =
+                [
+                    RosterFixture.Character(professions: RosterFixture.Professions(300)),
+                    RosterFixture.Character(first: "Al", last: "Galon") with
+                    {
+                        Id = null,
+                        IdentityInstance = "name-only-member",
+                    },
+                ],
+            };
+            Assert.True(await store.TrySaveAsync(snapshot, token));
+            Assert.True(await store.TrySaveAsync(snapshot with { Id = "unaccepted", ObservedAtUtc = null }, token));
+            Assert.Equal(
+                [new RosterCharacterName("Borin Ironhide", "id:1"), new RosterCharacterName("Al Galon", "name-instance:name-only-member")],
+                await store.GetCharacterNamesAsync("accepted", token)
+            );
+            Assert.Empty(await store.GetCharacterNamesAsync("unaccepted", token));
+            Assert.Empty(await store.GetCharacterNamesAsync("missing", token));
+        }
+        finally
+        {
+            await client.DropDatabaseAsync(databaseName, CancellationToken.None);
+        }
+    }
+
+    private static MongoClient ConnectToLocalMongo()
+    {
+        var connection = Environment.GetEnvironmentVariable("COK_ROSTER_MONGO_TEST_CONNECTION")!;
+        var servers = MongoUrl.Create(connection).Servers.ToArray();
+        Assert.NotEmpty(servers);
+        Assert.All(servers, server => Assert.Contains(server.Host, new[] { "localhost", "127.0.0.1", "::1" }));
+        return new MongoClient(connection);
     }
 }

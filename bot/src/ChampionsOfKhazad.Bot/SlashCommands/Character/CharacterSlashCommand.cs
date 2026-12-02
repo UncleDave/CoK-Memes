@@ -60,12 +60,23 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
     {
         const int maxChoiceLength = 100;
         var characters = await roster.SuggestCharactersAsync(guildId, input, 25, cancellationToken);
+        var duplicateNames = characters
+            .GroupBy(character => character.FullName, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1)
+            .Select(group => group.Key)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return characters
             .Where(character => character.Key.Length < maxChoiceLength)
-            .Select(character => new AutocompleteResult(
-                Shorten($"{character.FullName} · {character.ClassName} {character.Level}", maxChoiceLength),
-                $"{GuildRosterQueries.CharacterSelectionPrefix}{character.Key}"
-            ))
+            .Select(
+                (character, index) =>
+                {
+                    var suffix = duplicateNames.Contains(character.FullName) ? $" · {index + 1}" : "";
+                    return new AutocompleteResult(
+                        Shorten(character.FullName, maxChoiceLength - suffix.Length) + suffix,
+                        $"{GuildRosterQueries.CharacterSelectionPrefix}{character.Key}"
+                    );
+                }
+            )
             .ToArray();
     }
 

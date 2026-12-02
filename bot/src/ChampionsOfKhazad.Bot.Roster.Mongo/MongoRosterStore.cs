@@ -4,8 +4,24 @@ namespace ChampionsOfKhazad.Bot.Roster.Mongo;
 
 internal class MongoRosterStore(IMongoCollection<RosterState> collection) : IRosterStore
 {
+    private const string CharacterFieldPrefix = $"{nameof(RosterState.Characters)}.";
+    private static readonly ProjectionDefinition<RosterState> CharacterNameFields = Builders<RosterState>
+        .Projection.Include(CharacterFieldPrefix + nameof(RosterCharacter.Id))
+        .Include(CharacterFieldPrefix + nameof(RosterCharacter.IdentityInstance))
+        .Include(CharacterFieldPrefix + nameof(RosterCharacter.FirstName))
+        .Include(CharacterFieldPrefix + nameof(RosterCharacter.LastName));
+
     public Task<RosterState?> GetAsync(string id, CancellationToken cancellationToken) =>
         collection.Find(state => state.Id == id).FirstOrDefaultAsync(cancellationToken)!;
+
+    public async Task<RosterCharacterName[]> GetCharacterNamesAsync(string id, CancellationToken cancellationToken)
+    {
+        var projected = await collection
+            .Find(state => state.Id == id && state.ObservedAtUtc != null)
+            .Project<RosterState>(CharacterNameFields)
+            .FirstOrDefaultAsync(cancellationToken);
+        return projected?.Characters.Select(character => new RosterCharacterName(character.FullName, character.Key)).ToArray() ?? [];
+    }
 
     public async Task<bool> TrySaveAsync(RosterState state, CancellationToken cancellationToken)
     {

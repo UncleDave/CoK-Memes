@@ -1089,6 +1089,9 @@ public class CustomerDisciplineReplyTests
             );
         }
 
+        public Task<RosterCharacterName[]> GetCharacterNamesAsync(string id, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<bool> TrySaveAsync(RosterState state, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 

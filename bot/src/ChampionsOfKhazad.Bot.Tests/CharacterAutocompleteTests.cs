@@ -10,7 +10,7 @@ namespace ChampionsOfKhazad.Bot.Tests;
 public class CharacterAutocompleteTests
 {
     [Fact]
-    public async Task SuggestionsPreferExactAndPrefixMatchesAndFitDiscordsLimitsWithoutHittingBlizzard()
+    public async Task SuggestionsUseOnlyCharacterNamesAndFitDiscordsLimitsWithoutReadingTheFullRoster()
     {
         using var fixture = new RosterFixture();
         var longName = new string('B', 98) + "😀";
@@ -22,17 +22,19 @@ public class CharacterAutocompleteTests
             .. Enumerable.Range(0, 25).Select(index => Character($"extra{index}", first: "Z Borin", last: $"Ironhide {index:D2}")),
         ]);
         await fixture.Refresh();
+        fixture.Store.FailReads = true;
 
         var choices = await CharacterSlashCommand.CompleteNameAsync(fixture.Queries, 50, " borin ironhide ", fixture.Token);
         Assert.Equal(25, choices.Length);
-        Assert.StartsWith("Borin Ironhide ·", choices[0].Name);
-        Assert.StartsWith("Borin Ironhide Junior ·", choices[2].Name);
-        Assert.StartsWith("A Borin Ironhide ·", choices[3].Name);
+        Assert.Equal("Borin Ironhide", choices[0].Name);
+        Assert.Equal("Borin Ironhide Junior", choices[2].Name);
+        Assert.Equal("A Borin Ironhide", choices[3].Name);
         Assert.All(choices, result =>
         {
             Assert.InRange(result.Name.Length, 1, 100);
             Assert.InRange(Assert.IsType<string>(result.Value).Length, 1, 100);
         });
+        Assert.Equal(1, fixture.Store.CharacterNameReads);
         Assert.Equal(1, fixture.Source.RosterReads);
         Assert.Equal(0, fixture.Source.ProfessionReads);
         Assert.Equal(0, fixture.Source.PortraitReads);
@@ -46,6 +48,7 @@ public class CharacterAutocompleteTests
     [InlineData(true, true, 50UL, "unrelated", "bor", false, 0)]
     [InlineData(true, true, 50UL, "name", "bo\nrin", false, 0)]
     [InlineData(true, true, 50UL, "name", "no match", false, 0)]
+    [InlineData(true, true, 50UL, "name", "Warrior", false, 0)]
     [InlineData(true, true, 50UL, "name", "bor", true, 0)]
     [InlineData(true, true, 50UL, "name", "bor", false, 1)]
     public async Task BotRespondsOnceWithOnlyAvailableInScopeSuggestions(
@@ -61,7 +64,7 @@ public class CharacterAutocompleteTests
         using var fixture = new RosterFixture();
         await fixture.Refresh();
         fixture.Options.Enabled = enabled;
-        fixture.Store.FailReads = storeFails;
+        fixture.Store.FailCharacterNameReads = storeFails;
         await using var client = new DiscordSocketClient();
         var guild = Stub<IGuild>((method, _) => method.Name == "get_Id" ? 50UL : throw new NotSupportedException(method.Name));
         var context = new BotContextProvider { IsReady = ready, BotContext = new BotContext(42, guild, client) };
@@ -91,6 +94,6 @@ public class CharacterAutocompleteTests
         var results = Assert.Single(replies);
         Assert.Equal(expectedChoices, results.Length);
         if (expectedChoices > 0)
-            Assert.Equal("Borin Ironhide · Warrior 19", results[0].Name);
+            Assert.Equal("Borin Ironhide", results[0].Name);
     }
 }

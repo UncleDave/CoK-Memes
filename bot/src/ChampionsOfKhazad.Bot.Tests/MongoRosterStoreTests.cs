@@ -10,6 +10,58 @@ namespace ChampionsOfKhazad.Bot.Tests;
 public class MongoRosterStoreTests
 {
     [Fact]
+    public async Task AutocompleteReadProjectsOnlyNamesAndIdentityFromTheAcceptedSnapshot()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var collection = Stub<IMongoCollection<RosterState>>(
+            (method, args) =>
+            {
+                Assert.Equal("FindAsync", method.Name);
+                var filter = Render(Assert.IsAssignableFrom<FilterDefinition<RosterState>>(args![0]));
+                Assert.Equal("50:mock", filter["_id"].AsString);
+                Assert.True(filter[Field<RosterState>(nameof(RosterState.ObservedAtUtc))]["$ne"].IsBsonNull);
+                Assert.Equal(token, args[2]);
+
+                var options = Assert.IsType<FindOptions<RosterState, RosterState>>(args[1]);
+                var projection = options.Projection!.Render(
+                    new RenderArgs<RosterState>(
+                        BsonSerializer.SerializerRegistry.GetSerializer<RosterState>(),
+                        BsonSerializer.SerializerRegistry,
+                        renderForFind: true
+                    )
+                );
+                var characterField = Field<RosterState>(nameof(RosterState.Characters));
+                Assert.Equal(
+                    new[]
+                    {
+                        nameof(RosterCharacter.Id),
+                        nameof(RosterCharacter.IdentityInstance),
+                        nameof(RosterCharacter.FirstName),
+                        nameof(RosterCharacter.LastName),
+                    }
+                        .Select(property => $"{characterField}.{Field<RosterCharacter>(property)}")
+                        .Order(StringComparer.Ordinal),
+                    projection.Document.Names.Order(StringComparer.Ordinal)
+                );
+                Assert.All(projection.Document.Elements, field => Assert.Equal(1, field.Value.AsInt32));
+
+                return Task.FromResult(
+                    Stub<IAsyncCursor<RosterState>>(
+                        (operation, _) =>
+                            operation.Name switch
+                            {
+                                "MoveNextAsync" => Task.FromResult(false),
+                                "Dispose" => null,
+                                _ => throw new NotSupportedException(operation.Name),
+                            }
+                    )
+                );
+            }
+        );
+        Assert.Empty(await new MongoRosterStore(collection).GetCharacterNamesAsync("50:mock", token));
+    }
+
+    [Fact]
     public async Task SnapshotWritesUseRevisionCompareAndSwapAndIncrementRevision()
     {
         FilterDefinition<RosterState>? filter = null;

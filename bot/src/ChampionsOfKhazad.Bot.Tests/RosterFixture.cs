@@ -92,7 +92,9 @@ internal sealed class RosterFixture : IDisposable
     {
         public Dictionary<string, RosterState> States { get; } = [];
         public int Reads { get; private set; }
+        public int CharacterNameReads { get; private set; }
         public bool FailReads { get; set; }
+        public bool FailCharacterNameReads { get; set; }
         public bool Conflict { get; set; }
 
         public Task<RosterState?> GetAsync(string id, CancellationToken cancellationToken)
@@ -102,6 +104,19 @@ internal sealed class RosterFixture : IDisposable
             if (FailReads)
                 throw new InvalidOperationException("Private database detail");
             return Task.FromResult(States.GetValueOrDefault(id));
+        }
+
+        public Task<RosterCharacterName[]> GetCharacterNamesAsync(string id, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            CharacterNameReads++;
+            if (FailCharacterNameReads)
+                throw new InvalidOperationException("Private database detail");
+            return Task.FromResult(
+                States.GetValueOrDefault(id) is { ObservedAtUtc: not null } state
+                    ? state.Characters.Select(character => new RosterCharacterName(character.FullName, character.Key)).ToArray()
+                    : []
+            );
         }
 
         public Task<bool> TrySaveAsync(RosterState state, CancellationToken cancellationToken)

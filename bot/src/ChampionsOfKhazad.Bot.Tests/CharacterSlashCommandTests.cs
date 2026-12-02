@@ -135,7 +135,7 @@ public class CharacterSlashCommandTests
 
         var choices = await CharacterSlashCommand.CompleteNameAsync(fixture.Queries, 50, "borin", fixture.Token);
         Assert.Equal(2, choices.Length);
-        var choice = Assert.Single(choices, item => item.Name == "Borin Ironhide · Mage 27");
+        var choice = Assert.Single(choices, item => item.Name == "Borin Ironhide · 2");
         var selection = Assert.IsType<string>(choice.Value);
         var (_, embed) = await RunCommandAsync(fixture, selection);
         Assert.StartsWith("**Level 27 Mage**", embed?.Description);

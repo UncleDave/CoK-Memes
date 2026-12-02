@@ -35,7 +35,7 @@ public class GuildRosterQueries(GuildRosterOptions options, GuildRosterService s
         return overview with { Character = character, PortraitUrl = await service.TryGetPortraitAsync(character, cancellationToken) };
     }
 
-    public async Task<RosterCharacter[]> SuggestCharactersAsync(
+    public async Task<RosterCharacterName[]> SuggestCharactersAsync(
         ulong guildId,
         string? input,
         int limit,
@@ -45,11 +45,9 @@ public class GuildRosterQueries(GuildRosterOptions options, GuildRosterService s
         var name = input?.Trim() ?? "";
         if (!IsAvailableFor(guildId) || !IsCharacterInputValid(name) || limit < 1)
             return [];
-        var state = await store.GetAsync(service.ScopeId, cancellationToken);
-        if (state?.ObservedAtUtc is null)
-            return [];
-        return state
-            .Characters.Where(member => member.FullName.Contains(name, StringComparison.OrdinalIgnoreCase))
+        var characters = await store.GetCharacterNamesAsync(service.ScopeId, cancellationToken);
+        return characters
+            .Where(member => member.FullName.Contains(name, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(member => member.FullName.Equals(name, StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(member => member.FullName.StartsWith(name, StringComparison.OrdinalIgnoreCase))
             .ThenBy(member => member.FullName, StringComparer.OrdinalIgnoreCase)

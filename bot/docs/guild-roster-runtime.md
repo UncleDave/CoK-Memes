@@ -223,7 +223,9 @@ Type an in-game name to get up to 25 suggestions from the current cached roster.
 A typed full name takes precedence over partial matches; an ambiguous name
 requires a choice. A selected character is matched by identity, so a departure
 or name reuse cannot silently redirect a selected suggestion to another character.
-Autocomplete returns no choices if the roster cannot be read within one second.
+Autocomplete reads only character names and identity fields from the accepted
+MongoDB snapshot. Suggestions are labelled by name; identical names are
+numbered. It returns no choices if the lookup exceeds one second.
 
 The card shows the full name, class colour, level, guild, and known professions.
 Unknown ranks and unavailable professions are distinct from known empty data.

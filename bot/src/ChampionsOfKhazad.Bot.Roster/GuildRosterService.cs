@@ -194,7 +194,7 @@ public sealed class GuildRosterService(
         }
     }
 
-    private async Task<Uri?> TryGetPortraitAsync(RosterCharacter member, CancellationToken cancellationToken)
+    internal async Task<Uri?> TryGetPortraitAsync(RosterCharacter member, CancellationToken cancellationToken)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(2), clock);
         using var lookup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
@@ -205,7 +205,7 @@ public sealed class GuildRosterService(
         catch (Exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            logger?.LogDebug("Skipping unavailable guild milestone portrait");
+            logger?.LogDebug("Skipping unavailable guild character portrait");
             return null;
         }
     }

@@ -172,10 +172,13 @@ internal sealed class RosterFixture : IDisposable
         public bool HasSeparateProfessionRequests { get; set; }
         public RosterObservation Observation { get; set; } = null!;
         public Dictionary<string, ProfessionObservation?> Professions { get; } = [];
+        public Uri? Portrait { get; set; }
         public int RosterReads { get; private set; }
         public int ProfessionReads { get; private set; }
+        public int PortraitReads { get; private set; }
         public Exception? Failure { get; set; }
         public Exception? ProfessionFailure { get; set; }
+        public Exception? PortraitFailure { get; set; }
         public Func<Task>? BeforeRead { get; set; }
         public Action? BeforeProfessionRead { get; set; }
 
@@ -198,6 +201,15 @@ internal sealed class RosterFixture : IDisposable
             if (ProfessionFailure is not null)
                 throw ProfessionFailure;
             return Task.FromResult(Professions.GetValueOrDefault(character.Key));
+        }
+
+        public Task<Uri?> GetCharacterPortraitAsync(RosterCharacter character, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            PortraitReads++;
+            if (PortraitFailure is not null)
+                throw PortraitFailure;
+            return Task.FromResult(Portrait);
         }
     }
 }

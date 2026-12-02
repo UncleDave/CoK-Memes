@@ -177,6 +177,24 @@ Grub voice prompt. Current levels/skills come from roster data, not lore or the 
 tool results are quoted data. Profession ranks cannot establish recipe knowledge;
 only the recipe tool's explicit matches do. Neither establishes ownership or event times.
 
+### Character overview
+
+`/character name:` posts a read-only embed in the same guild as `/leaderboard`.
+Type an in-game name to get up to 25 suggestions from the current cached roster.
+A typed full name takes precedence over partial matches; an ambiguous name
+requires a choice. A selected character is matched by identity, so a departure
+or name reuse cannot silently redirect a selected suggestion to another character.
+Autocomplete returns no choices if the roster cannot be read within one second.
+
+The card shows the full name, class colour, level, guild, and known professions.
+Unknown ranks and unavailable professions are distinct from known empty data.
+`Last checked` uses the older of the roster and profession checks if both are
+shown and dated, or the roster check alone if no profession data is shown.
+Actual failed checks affecting displayed data get one short retained-data warning.
+The existing Blizzard portrait lookup gets up to two seconds; a missing or
+unavailable portrait does not block the card. Neither autocomplete nor the card
+starts a roster or profession refresh. No Discord account link is needed.
+
 ### Recipe lookup
 
 Ask Grub, for example, "Who knows Hot Lion Chops?" or "Who can craft Big Bear Steak?"
@@ -386,6 +404,6 @@ notification Error-level logging is unchanged; profession diagnostics do not sen
 routine Discord alerts. Polling intervals and cache/backoff behavior are unchanged.
 
 Emergency stop: set `GuildRoster__Enabled=false` and restart the bot. This stops
-collection, tool exposure, leaderboard registration, and delivery without deleting
+collection, tool exposure, leaderboard and character commands, and delivery without deleting
 stored data or disabling unrelated features. This is a restart-time setting, not
 a live toggle; it is a rollback option, not the default rollout plan.

@@ -51,13 +51,31 @@ public static class SlashCommands
         command => command.DeferAsync()
     );
 
+    public static readonly SlashCommand Character = new(
+        new SlashCommandBuilder()
+            .WithName("character")
+            .WithDescription("Show a WoW: Forever guild character sheet")
+            .AddOption(
+                CharacterSlashCommand.NameOption,
+                ApplicationCommandOptionType.String,
+                "Character name",
+                isRequired: true,
+                isAutocomplete: true
+            )
+            .Build(),
+        command => new CharacterSlashCommandExecuted(command),
+        command => command.DeferAsync()
+    );
+
+    private static readonly SlashCommand[] RosterCommands = [Leaderboard, Character];
+
     public static readonly SlashCommand[] GlobalCommands = [Suggest];
 
-    public static readonly SlashCommand[] All = GuildCommands.Concat(GlobalCommands).Append(Leaderboard).ToArray();
+    public static readonly SlashCommand[] All = GuildCommands.Concat(GlobalCommands).Concat(RosterCommands).ToArray();
 
     internal static async Task RegisterGuildCommandsAsync(IGuild guild, bool rosterEnabled = false)
     {
-        foreach (var command in rosterEnabled ? GuildCommands.Append(Leaderboard) : GuildCommands)
+        foreach (var command in rosterEnabled ? GuildCommands.Concat(RosterCommands) : GuildCommands)
             await guild.CreateApplicationCommandAsync(command.Properties);
 
         // Creating enabled commands does not remove existing Discord registrations.
@@ -66,9 +84,13 @@ public static class SlashCommands
         {
             foreach (var command in await guild.GetApplicationCommandsAsync())
             {
-                if (!GuildCommands.Contains(Raids) && command.Name == Raids.Properties.Name.Value && command.Type == ApplicationCommandType.Slash)
-                    await command.DeleteAsync();
-                if (!rosterEnabled && command.Name == Leaderboard.Properties.Name.Value && command.Type == ApplicationCommandType.Slash)
+                if (
+                    command.Type == ApplicationCommandType.Slash
+                    && (
+                        (!GuildCommands.Contains(Raids) && command.Name == Raids.Properties.Name.Value)
+                        || (!rosterEnabled && RosterCommands.Any(rosterCommand => rosterCommand.Properties.Name.Value == command.Name))
+                    )
+                )
                     await command.DeleteAsync();
             }
         }

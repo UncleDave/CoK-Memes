@@ -3,9 +3,76 @@ namespace ChampionsOfKhazad.Bot.Roster;
 public class GuildRosterQueries(GuildRosterOptions options, GuildRosterService service, IRosterStore store)
 {
     public const int PageSize = 10;
+    public const char CharacterSelectionPrefix = '#';
     public bool Enabled => options.Enabled;
 
     public bool IsAvailableFor(ulong guildId) => options.Enabled && guildId == options.GuildId;
+
+    public async Task<CharacterOverview> GetCharacterOverviewAsync(ulong guildId, string? name, CancellationToken cancellationToken = default)
+    {
+        if (!IsAvailableFor(guildId))
+            return new() { Status = "unavailable" };
+        name = name?.Trim() ?? "";
+        if (name.Length == 0 || !IsCharacterInputValid(name))
+            return new() { Status = "invalid_query" };
+        var state = await store.GetAsync(service.ScopeId, cancellationToken);
+        if (state?.ObservedAtUtc is null)
+            return new() { Status = state?.LastRefreshFailed == true ? "refresh_failed" : "no_data" };
+
+        var overview = new CharacterOverview
+        {
+            IsMock = state.IsMock,
+            GuildName = state.GuildName,
+            CheckedAtUtc = state.CheckedAtUtc,
+            LastRefreshFailed = state.LastRefreshFailed,
+        };
+        if (state.Characters.Length == 0)
+            return overview with { Status = "empty" };
+
+        var matches = FindCharacters(state.Characters, name);
+        if (matches is not [var character])
+            return overview with { Status = matches.Length == 0 ? "no_match" : "ambiguous_name" };
+        return overview with { Character = character, PortraitUrl = await service.TryGetPortraitAsync(character, cancellationToken) };
+    }
+
+    public async Task<RosterCharacter[]> SuggestCharactersAsync(
+        ulong guildId,
+        string? input,
+        int limit,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var name = input?.Trim() ?? "";
+        if (!IsAvailableFor(guildId) || !IsCharacterInputValid(name) || limit < 1)
+            return [];
+        var state = await store.GetAsync(service.ScopeId, cancellationToken);
+        if (state?.ObservedAtUtc is null)
+            return [];
+        return state
+            .Characters.Where(member => member.FullName.Contains(name, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(member => member.FullName.Equals(name, StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(member => member.FullName.StartsWith(name, StringComparison.OrdinalIgnoreCase))
+            .ThenBy(member => member.FullName, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(member => member.Key, StringComparer.Ordinal)
+            .Take(limit)
+            .ToArray();
+    }
+
+    private static RosterCharacter[] FindCharacters(RosterCharacter[] members, string name)
+    {
+        if (name.StartsWith(CharacterSelectionPrefix))
+        {
+            var key = name[1..];
+            return members.Where(member => member.Key == key).Take(2).ToArray();
+        }
+
+        var exact = members.Where(member => member.FullName.Equals(name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return exact.Length > 0
+            ? exact
+            : members.Where(member => member.FullName.Contains(name, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+    }
+
+    private static bool IsCharacterInputValid(string name) => name.Length <= 201 && !name.Any(char.IsControl);
 
     public async Task<RecipePage> FindRecipeCraftersAsync(ulong guildId, string recipe, int page = 1, CancellationToken cancellationToken = default)
     {

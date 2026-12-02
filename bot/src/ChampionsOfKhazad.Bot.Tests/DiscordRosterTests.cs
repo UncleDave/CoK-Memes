@@ -9,24 +9,24 @@ public class DiscordRosterTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task LeaderboardRegistrationFollowsFeatureFlagAndOnlyRemovesItsOwnSlashRegistration(bool enabled)
+    public async Task RosterCommandsFollowTheFeatureFlagAndOnlyRemoveTheirOwnSlashRegistrations(bool enabled)
     {
         var created = new List<string>();
         var deleted = new List<string>();
-        IApplicationCommand ApplicationCommand(ApplicationCommandType type) =>
+        IApplicationCommand ApplicationCommand(string name, ApplicationCommandType type = ApplicationCommandType.Slash) =>
             Stub<IApplicationCommand>(
                 (method, _) =>
                     method.Name switch
                     {
-                        "get_Name" => "leaderboard",
+                        "get_Name" => name,
                         "get_Type" => type,
-                        "DeleteAsync" => Delete(type),
+                        "DeleteAsync" => Delete(name, type),
                         _ => throw new NotSupportedException(method.Name),
                     }
             );
-        Task Delete(ApplicationCommandType type)
+        Task Delete(string name, ApplicationCommandType type)
         {
-            deleted.Add(type.ToString());
+            deleted.Add($"{name}:{type}");
             return Task.CompletedTask;
         }
         var guild = Stub<IGuild>(
@@ -34,20 +34,33 @@ public class DiscordRosterTests
             {
                 if (method.Name == "CreateApplicationCommandAsync")
                 {
-                    created.Add(((SlashCommandProperties)args![0]!).Name.Value);
-                    return Task.FromResult(ApplicationCommand(ApplicationCommandType.Slash));
+                    var properties = (SlashCommandProperties)args![0]!;
+                    var name = properties.Name.Value;
+                    created.Add(name);
+                    if (name == "character")
+                    {
+                        var option = Assert.Single(properties.Options.Value);
+                        Assert.Equal("name", option.Name);
+                        Assert.Equal(ApplicationCommandOptionType.String, option.Type);
+                        Assert.True(option.IsRequired);
+                        Assert.True(option.IsAutocomplete);
+                    }
+                    return Task.FromResult(ApplicationCommand(name));
                 }
                 if (method.Name == "GetApplicationCommandsAsync")
                     return Task.FromResult<IReadOnlyCollection<IApplicationCommand>>([
-                        ApplicationCommand(ApplicationCommandType.Slash),
-                        ApplicationCommand(ApplicationCommandType.User),
+                        ApplicationCommand("leaderboard"),
+                        ApplicationCommand("character", ApplicationCommandType.User),
+                        ApplicationCommand("character"),
+                        ApplicationCommand("other"),
                     ]);
                 throw new NotSupportedException(method.Name);
             }
         );
         await SlashCommands.RegisterGuildCommandsAsync(guild, enabled);
-        Assert.Equal(enabled, created.Contains("leaderboard"));
-        Assert.Equal(enabled ? [] : new[] { "Slash" }, deleted);
+        Assert.Equal(enabled ? ["summarise", "leaderboard", "character"] : new[] { "summarise" }, created);
+        Assert.Equal(enabled ? [] : new[] { "leaderboard:Slash", "character:Slash" }, deleted);
+        Assert.DoesNotContain(SlashCommands.Character, SlashCommands.GlobalCommands);
     }
 
     [Theory]

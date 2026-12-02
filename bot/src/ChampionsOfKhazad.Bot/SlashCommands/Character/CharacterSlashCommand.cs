@@ -1,3 +1,4 @@
+using ChampionsOfKhazad.Bot.GenAi;
 using ChampionsOfKhazad.Bot.Roster;
 using Discord;
 using MediatR;
@@ -5,10 +6,14 @@ using Microsoft.Extensions.Logging;
 
 namespace ChampionsOfKhazad.Bot;
 
-public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildRosterQueries? roster = null)
-    : INotificationHandler<CharacterSlashCommandExecuted>
+public class CharacterSlashCommand(
+    ILogger<CharacterSlashCommand> logger,
+    GuildRosterQueries? roster = null,
+    ICharacterVerdictWriter? verdictWriter = null
+) : INotificationHandler<CharacterSlashCommandExecuted>
 {
     internal const string NameOption = "name";
+    private const string ProfessionsUnavailable = "Not available.";
 
     public Task Handle(CharacterSlashCommandExecuted notification, CancellationToken cancellationToken) =>
         HandleAsync(notification.Command, cancellationToken);
@@ -25,7 +30,7 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
                     ? await roster.GetCharacterOverviewAsync(guildId, name, cancellationToken)
                     : new CharacterOverview { Status = "unavailable" };
             if (overview.Character is { } character)
-                embed = CreateEmbed(overview, character);
+                embed = await CreateEmbedAsync(overview, character, cancellationToken);
             else
                 text = overview.Status switch
                 {
@@ -80,12 +85,13 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
             .ToArray();
     }
 
-    private static Embed CreateEmbed(CharacterOverview overview, RosterCharacter character)
+    private async Task<Embed> CreateEmbedAsync(CharacterOverview overview, RosterCharacter character, CancellationToken cancellationToken)
     {
         var name = RosterText.Safe(character.FullName);
         if (name.Length > EmbedBuilder.MaxTitleLength)
             name = RosterText.Safe(Shorten(character.FullName, EmbedBuilder.MaxTitleLength / 2));
-        var description = $"**Level {character.Level} {RosterText.Safe(character.ClassName)}**";
+        var levelAndClass = $"Level {character.Level} {RosterText.Safe(character.ClassName)}";
+        var description = $"**{levelAndClass}**";
         var professions = character.Professions;
         var hasProfessionData = professions is { Complete: true } || professions?.Skills.Length > 0;
         var warning = (overview.LastRefreshFailed, hasProfessionData && character.ProfessionRefreshFailed) switch
@@ -113,14 +119,45 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
             };
         if (checkedAt is { } timestamp)
             embed.WithFooter("Last checked").WithTimestamp(new DateTimeOffset(timestamp, TimeSpan.Zero));
+        await AddVerdictAsync(embed, name, levelAndClass, cancellationToken);
         return embed.Build();
+    }
+
+    private async Task AddVerdictAsync(EmbedBuilder embed, string name, string levelAndClass, CancellationToken cancellationToken)
+    {
+        if (verdictWriter is null)
+            return;
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(3));
+        try
+        {
+            deadline.Token.ThrowIfCancellationRequested();
+            var sections = embed
+                .Fields.Where(field => field.Value is not ProfessionsUnavailable)
+                .ToDictionary(field => field.Name, field => field.Value.ToString()!);
+            var card = new CharacterVerdictCard(name, levelAndClass, sections);
+            var verdict = await verdictWriter.WriteAsync(card, Random.Shared.Next(2) == 0, deadline.Token).WaitAsync(deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+            if (verdict is not null)
+                embed.AddField("Grub’s verdict", $"*{RosterText.Safe(verdict)}*");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+        catch (Exception exception)
+        {
+            logger.LogDebug("Character verdict unavailable: {FailureCategory}", exception.GetType().Name);
+        }
     }
 
     private static void AddProfessionFields(EmbedBuilder embed, ProfessionObservation? professions)
     {
         if (professions?.Skills is not { Length: > 0 } skills)
         {
-            embed.AddField("Professions", professions is { Complete: true } ? "No professions recorded." : "Not available.");
+            embed.AddField("Professions", professions is { Complete: true } ? "No professions recorded." : ProfessionsUnavailable);
             return;
         }
 

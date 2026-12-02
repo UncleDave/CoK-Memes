@@ -242,6 +242,13 @@ The existing Blizzard portrait lookup gets up to two seconds; a missing or
 unavailable portrait does not block the card. Neither autocomplete nor the card
 starts a roster or profession refresh. No Discord account link is needed.
 
+A successful card may end with a live **Grub’s verdict**. A fair coin chooses
+genuine praise or a sharp roast of the character, never of the player. The model
+can play on the in-game name and gets only the displayed name, level/class, and
+available stat fields, with no portrait URL, Discord identity, history, lore, or tools.
+A timeout after three seconds or a failed or unusable reply leaves the sheet
+and freshness footer unchanged.
+
 ### Recipe lookup
 
 Ask Grub, for example, "Who knows Hot Lion Chops?" or "Who can craft Big Bear Steak?"

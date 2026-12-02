@@ -1,3 +1,4 @@
+using ChampionsOfKhazad.Bot.GenAi;
 using ChampionsOfKhazad.Bot.Roster;
 using Discord;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -9,7 +10,7 @@ namespace ChampionsOfKhazad.Bot.Tests;
 public class CharacterSlashCommandTests
 {
     [Fact]
-    public async Task OverviewShowsTheExactCharactersPortraitClassAndKnownProfessionRanks()
+    public async Task OverviewShowsTheExactCharacterAndUsesOnlyTheVisibleStatsForGrubsVerdict()
     {
         using var fixture = new RosterFixture();
         fixture.Source.Portrait = new("https://render.worldofwarcraft.com/forever-eu/character/7/1001-avatar.jpg");
@@ -41,8 +42,9 @@ public class CharacterSlashCommandTests
         fixture.Advance();
         fixture.SetMembers(similarName, member with { Professions = null });
         await fixture.Refresh();
+        var writer = new RecordingVerdictWriter(_ => Task.FromResult<string?>("That **Ironhide** deserves a toast, @everyone."));
 
-        var (text, overview) = await RunCommandAsync(fixture, "  borin IRONHIDE  ");
+        var (text, overview) = await RunCommandAsync(fixture, "  borin IRONHIDE  ", verdictWriter: writer);
         Assert.Null(text);
         var embed = Assert.IsType<Embed>(overview, exactMatch: false);
         Assert.Equal("Borin Ironhide", embed.Title);
@@ -65,8 +67,18 @@ public class CharacterSlashCommandTests
                 Assert.Equal("Secondary professions", secondary.Name);
                 Assert.False(secondary.Inline);
                 Assert.Equal(["`225` 🍳 **Cooking**", "`300/300` 🩹 **First Aid**", "`Unknown` 🎣 **Fishing**"], secondary.Value.Split('\n'));
+            },
+            verdict =>
+            {
+                Assert.Equal("Grub’s verdict", verdict.Name);
+                Assert.Equal("*That \\*\\*Ironhide\\*\\* deserves a toast, @\u200beveryone.*", verdict.Value);
             }
         );
+        var card = Assert.Single(writer.Cards);
+        Assert.Equal("Borin Ironhide", card.Name);
+        Assert.Equal("Level 60 Shaman", card.LevelAndClass);
+        Assert.Equal(["Primary professions", "Secondary professions"], card.Sections.Keys);
+        Assert.All(embed.Fields.Take(2), field => Assert.Equal(field.Value, card.Sections[field.Name]));
         Assert.Equal(2, fixture.Source.RosterReads);
         Assert.Equal(0, fixture.Source.ProfessionReads);
         Assert.Equal(1, fixture.Source.PortraitReads);
@@ -103,14 +115,21 @@ public class CharacterSlashCommandTests
         fixture.Source.PortraitFailure = new IOException("Media unavailable");
         fixture.SetMembers(Character(professions: complete is { } value ? new() { Complete = value } : null));
         await fixture.Refresh();
+        var writer = new RecordingVerdictWriter(_ => Task.FromResult<string?>("The armour's doing its share of the work."));
 
-        var (text, overview) = await RunCommandAsync(fixture, "ironhide");
+        var (text, overview) = await RunCommandAsync(fixture, "ironhide", verdictWriter: writer);
         Assert.Null(text);
         var embed = Assert.IsType<Embed>(overview, exactMatch: false);
         Assert.Equal("Borin Ironhide", embed.Title);
         Assert.Null(embed.Thumbnail);
-        Assert.Equal(expected, Assert.Single(embed.Fields).Value);
+        Assert.Equal(expected, embed.Fields[0].Value);
+        Assert.Equal("Grub’s verdict", embed.Fields[1].Name);
         Assert.Equal(fixture.Clock.Now, embed.Timestamp);
+        var card = Assert.Single(writer.Cards);
+        if (complete is true)
+            Assert.Equal(expected, card.Sections["Professions"]);
+        else
+            Assert.Empty(card.Sections);
     }
 
     [Fact]
@@ -133,6 +152,61 @@ public class CharacterSlashCommandTests
         Assert.Contains("Roster and profession checks failed. Showing retained data.", embed.Description);
         Assert.Equal("`150/300` 🧪 **Alchemy**", Assert.Single(embed.Fields).Value);
         Assert.Equal(professionCheck, embed.Timestamp);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AFailedOrMissingVerdictLeavesTheSheetIntact(bool writerFailed)
+    {
+        using var fixture = new RosterFixture();
+        fixture.SetMembers(Character(professions: Professions(150)));
+        await fixture.Refresh();
+        var writer = new RecordingVerdictWriter(_ =>
+            writerFailed ? Task.FromException<string?>(new IOException("Private provider detail")) : Task.FromResult<string?>(null)
+        );
+
+        var (text, overview) = await RunCommandAsync(fixture, verdictWriter: writer);
+        Assert.Null(text);
+        var embed = Assert.IsType<Embed>(overview, exactMatch: false);
+        Assert.Equal("`150/300` 🧪 **Alchemy**", Assert.Single(embed.Fields).Value);
+        Assert.Equal("Last checked", embed.Footer?.Text);
+        Assert.Equal(fixture.Clock.Now, embed.Timestamp);
+        Assert.Single(writer.Cards);
+    }
+
+    [Fact]
+    public async Task ASlowVerdictDoesNotHoldUpTheSheetEvenIfTheWriterIgnoresCancellation()
+    {
+        using var fixture = new RosterFixture();
+        await fixture.Refresh();
+        var unfinished = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writer = new RecordingVerdictWriter(_ => unfinished.Task);
+
+        var (text, overview) = await RunCommandAsync(fixture, verdictWriter: writer).WaitAsync(TimeSpan.FromSeconds(10), fixture.Token);
+        Assert.Null(text);
+        Assert.Equal("Not available.", Assert.Single(Assert.IsType<Embed>(overview, exactMatch: false).Fields).Value);
+        Assert.Single(writer.Cards);
+        Assert.True(writer.Token.IsCancellationRequested);
+        unfinished.SetResult(null);
+    }
+
+    [Fact]
+    public async Task CancellingTheCommandCancelsTheVerdictAndDoesNotSendASheet()
+    {
+        using var fixture = new RosterFixture();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(fixture.Token);
+        await fixture.Refresh();
+        var writer = new RecordingVerdictWriter(token =>
+        {
+            lifetime.Cancel();
+            return Task.FromCanceled<string?>(token);
+        });
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            RunCommandAsync(fixture, verdictWriter: writer, cancellationToken: lifetime.Token)
+        );
+        Assert.Single(writer.Cards);
     }
 
     [Fact]
@@ -169,22 +243,27 @@ public class CharacterSlashCommandTests
     public async Task OutOfGuildUncollectedEmptyAndFailedRosterRepliesDoNotInventCharacterData()
     {
         using var fixture = new RosterFixture();
-        Assert.Equal(("Character sheets are not available here.", null), await RunCommandAsync(fixture, guildId: 51));
+        var writer = new RecordingVerdictWriter(_ => throw new InvalidOperationException("No character card was shown."));
+        Assert.Equal(("Character sheets are not available here.", null), await RunCommandAsync(fixture, guildId: 51, verdictWriter: writer));
         Assert.Equal(0, fixture.Store.Reads);
-        Assert.Equal(("No guild roster has been collected yet.", null), await RunCommandAsync(fixture));
+        Assert.Equal(("No guild roster has been collected yet.", null), await RunCommandAsync(fixture, verdictWriter: writer));
 
         fixture.Source.Failure = new IOException("Roster unavailable");
         await Assert.ThrowsAsync<IOException>(fixture.Refresh);
-        Assert.Equal(("The roster refresh failed; no collected roster is available yet.", null), await RunCommandAsync(fixture));
+        Assert.Equal(
+            ("The roster refresh failed; no collected roster is available yet.", null),
+            await RunCommandAsync(fixture, verdictWriter: writer)
+        );
 
         fixture.Source.Failure = null;
         fixture.SetMembers();
         await fixture.Refresh();
-        Assert.Equal(("The collected guild roster is empty.", null), await RunCommandAsync(fixture));
+        Assert.Equal(("The collected guild roster is empty.", null), await RunCommandAsync(fixture, verdictWriter: writer));
 
         fixture.Store.FailReads = true;
-        Assert.Equal(("The character lookup failed. Try again later.", null), await RunCommandAsync(fixture));
+        Assert.Equal(("The character lookup failed. Try again later.", null), await RunCommandAsync(fixture, verdictWriter: writer));
         Assert.Equal(0, fixture.Source.PortraitReads);
+        Assert.Empty(writer.Cards);
     }
 
     [Fact]
@@ -211,7 +290,13 @@ public class CharacterSlashCommandTests
         Assert.EndsWith("**\n…", field.Value);
     }
 
-    private static async Task<(string? Text, Embed? Embed)> RunCommandAsync(RosterFixture fixture, string name = "Borin Ironhide", ulong guildId = 50)
+    private static async Task<(string? Text, Embed? Embed)> RunCommandAsync(
+        RosterFixture fixture,
+        string name = "Borin Ironhide",
+        ulong guildId = 50,
+        ICharacterVerdictWriter? verdictWriter = null,
+        CancellationToken? cancellationToken = null
+    )
     {
         var option = Stub<IApplicationCommandInteractionDataOption>(
             (method, _) =>
@@ -241,7 +326,23 @@ public class CharacterSlashCommandTests
                 return Task.FromResult<IUserMessage>(null!);
             }
         );
-        await new CharacterSlashCommand(NullLogger<CharacterSlashCommand>.Instance, fixture.Queries).HandleAsync(command, fixture.Token);
+        await new CharacterSlashCommand(NullLogger<CharacterSlashCommand>.Instance, fixture.Queries, verdictWriter).HandleAsync(
+            command,
+            cancellationToken ?? fixture.Token
+        );
         return Assert.Single(replies);
+    }
+
+    private sealed class RecordingVerdictWriter(Func<CancellationToken, Task<string?>> write) : ICharacterVerdictWriter
+    {
+        public List<CharacterVerdictCard> Cards { get; } = [];
+        public CancellationToken Token { get; private set; }
+
+        public Task<string?> WriteAsync(CharacterVerdictCard card, bool praise, CancellationToken cancellationToken)
+        {
+            Cards.Add(card);
+            Token = cancellationToken;
+            return write(cancellationToken);
+        }
     }
 }

@@ -68,6 +68,7 @@ public static class GenAiBotBuilderExtensions
             .AddScoped<INotebookEvaluator, NotebookEvaluator>()
             .AddScoped<INotebookDiscoverer, NotebookDiscoverer>()
             .AddScoped<ILoreEditPlanner, LoreEditPlanner>()
+            .AddScoped<ICharacterVerdictWriter, CharacterVerdictWriter>()
             .AddScoped<ISpecialsWriter, SpecialsWriter>()
             .AddScoped<ISpecialsLoreReader, SpecialsLoreReader>()
             .AddScoped<NotebookObserverService>()

@@ -231,7 +231,7 @@ public class CharacterSlashCommand(
                 "HUNTER" => 0xABD473u,
                 "MAGE" => 0x69CCF0u,
                 "PALADIN" => 0xF58CBAu,
-                "PRIEST" => 0xFFFFFFu,
+                "PRIEST" => 0xFEFEFEu,
                 "ROGUE" => 0xFFF569u,
                 "SHAMAN" => 0x0070DEu,
                 "WARLOCK" => 0x9482C9u,

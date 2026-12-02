@@ -93,6 +93,18 @@ public class CharacterSlashCommandTests
         Assert.Equal(member.Key, Assert.Single(fixture.Source.TalentLookups));
     }
 
+    [Fact]
+    public async Task PriestSheetUsesNearWhiteInsteadOfDiscordsThemeDefault()
+    {
+        using var fixture = new RosterFixture();
+        fixture.SetMembers(Character() with { ClassName = "Priest" });
+        await fixture.Refresh();
+
+        var (text, overview) = await RunCommandAsync(fixture);
+        Assert.Null(text);
+        Assert.Equal(new Color(0xFEFEFEu), Assert.IsType<Embed>(overview, exactMatch: false).Color);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData(5301)]

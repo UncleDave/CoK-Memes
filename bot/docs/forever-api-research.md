@@ -1,5 +1,61 @@
 # Forever web API research
 
+## Profession specialisations — 2 December 2026
+
+At **12:36–12:38 UTC**, authenticated checks against `profile-forever-eu` for
+Crossroads Mega Chippy returned 63 owner-matched profession responses and one
+unavailable profile. In `/profile/wow/character/{first}-{last}/professions`,
+one Engineering entry returned `primaries[].specialization.name` as
+`"Goblin Engineer"`. The optional object contained only `name`, not an ID,
+and was on the profession entry alongside `profession` and `tiers`. The
+other 36 Engineering, Blacksmithing, and Leatherworking entries omitted it.
+No character identities or raw bodies were saved.
+
+At **12:40 UTC**, a known Armorsmith returned Blacksmithing 265 but no
+`specialization` on the profession or its tier. `known_recipes` contained
+Truesilver Gauntlets (5326) and Truesilver Breastplate (5335), both
+[listed under Armorsmith](https://www.hardcorehelper.com/forever/guides/blacksmithing-specializations#armorsmith),
+but not the Armorsmith ability row (5227). The character's `/quests/completed`
+contained [The Art of the Armorsmith](https://www.wowhead.com/forever/quest=5301/the-art-of-the-armorsmith)
+(5301). Both requests returned 200, matched the same owner, and had
+Last-Modified **01:11:14 UTC**. Quest completion confirms the unlock, not
+that it remains the active choice; recipes can corroborate it.
+
+A [community API check](https://github.com/Pinta365/blizzard_api/pull/25)
+also observed `"Gnomish Engineer"`. [Jeeves' profession docs](https://www.jeeves.bot/docs/configuration/role-management/professions)
+describe Battle.net reporting Blacksmithing and Leatherworking specialisations
+as well; neither was directly reported in our sample. The character's
+`/specializations` endpoint is for class talents, not crafting.
+
+At **13:06 UTC**, a follow-up checked 20 owner-matched completed-quest responses
+for eligible guild characters. In four Blacksmithing profiles, the Armorsmith
+finale **5301** and its same-branch alias **85712** both appeared. The reported
+Goblin Engineer had completed **3639**. In five Leatherworking profiles,
+**all three** Horde branch quests (5145, 5146, 5148) appeared together. This
+rules out detecting individual Leatherworking branches from quest IDs alone.
+Master-smith quests also share one completion bit in the [Forever client
+QuestV2 table](https://wago.tools/db2/QuestV2/csv?build=1.60.1.71139); do not
+use those IDs as branch evidence without a discriminating live observation.
+
+The supported unlock mappings cover faction variants of the same final quest:
+[Armorsmith](https://www.wow-professions.com/forever/armorsmith-specialization)
+**5283/5301**,
+[Weaponsmith](https://www.wow-professions.com/forever/weaponsmith-specialization)
+**5284/5302**, [Goblin Engineer](https://foreverdb.net/quest/3639-show-your-work)
+**3639**, and [Gnomish Engineer](https://foreverdb.net/quest/3641-show-your-work)
+**3641/3643**. Use the final hand-in, not an introduction, pledge, or member
+renewal. Quest evidence is historical; neither a missing field nor missing quest
+proves that the character has no specialisation.
+
+One live completed-quest document was about 148 kB for 1,004 quests, versus
+30 kB for the character's professions. It returned 304 for a conditional
+request with its Last-Modified timestamp. A **13:29 UTC** check found only
+`id`, `name`, and `key.href` on each completed quest. The Last-Modified header
+dates the whole document, not individual completions, and there is no
+verified chronological ordering. Compare accepted snapshots to detect a
+newly observed branch; don't pick the last quest in the response. See
+[runtime behaviour](guild-roster-runtime.md#profession-specialisations).
+
 ## Delayed first-60 investigation — 12 November 2026
 
 At **00:00:18 UTC**, a focused app-token check compared the configured EU guild
@@ -208,6 +264,10 @@ solely to collect one member's characters will not unblock a complete guild lead
 Static profession catalogues also do not prove character profession/rank coverage.
 
 ## Probe boundary and interpretation
+
+When work depends on Forever API behaviour, use a focused authenticated check
+against a known live target. If local credentials are unavailable, distinguish
+third-party reports and fixtures from our own live observations.
 
 The standalone probe obtains an app token from `https://oauth.battle.net/token` using
 client credentials. It sends bearer tokens only to a fixed regional Blizzard HTTPS

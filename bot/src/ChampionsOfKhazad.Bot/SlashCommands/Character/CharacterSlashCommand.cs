@@ -123,7 +123,7 @@ public class CharacterSlashCommand(ILogger<CharacterSlashCommand> logger, GuildR
                         skill.Skill is not { } current ? "Rank unknown"
                         : skill.MaxSkill is { } max ? $"{current}/{max}"
                         : current.ToString();
-                    return $"**{RosterText.Safe(skill.Name)}** · {rank}";
+                    return $"**{RosterText.ProfessionLabel(skill.Name, skill.Specialization)}** · {rank}";
                 })
         );
         const int limit = EmbedFieldBuilder.MaxFieldValueLength;

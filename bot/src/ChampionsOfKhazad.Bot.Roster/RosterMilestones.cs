@@ -28,9 +28,9 @@ public static class RosterMilestones
             );
             foreach (var skill in member.Professions?.Skills ?? [])
                 if (skill.Skill is { } rank)
-                    Check(skill.TrackKey, rank, skill.Name, options.ProfessionMilestones.Append(ProfessionCelebrationRank));
+                    Check(skill.TrackKey, rank, skill, options.ProfessionMilestones.Append(ProfessionCelebrationRank));
 
-            void Check(string track, int value, string? profession, IEnumerable<int> thresholds)
+            void Check(string track, int value, ProfessionSkill? profession, IEnumerable<int> thresholds)
             {
                 var key = (member.Key, track);
                 var known = progress.GetValueOrDefault(key);
@@ -49,7 +49,8 @@ public static class RosterMilestones
                             CharacterKey = member.Key,
                             CharacterName = member.FullName,
                             TrackKey = track,
-                            ProfessionName = profession,
+                            ProfessionName = profession?.Name,
+                            Specialization = profession?.Specialization,
                             ClassName = member.ClassName,
                             Threshold = threshold,
                             Celebration =

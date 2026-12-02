@@ -142,12 +142,21 @@ To stop collection, tools, leaderboard registration and delivery, set
 ### Forever API probe
 
 The standalone probe uses .NET 10 and does not start the bot or access MongoDB/Discord.
-Create a client at [Battle.net API Access](https://develop.battle.net/access/clients).
-Store its credentials in the probe's dedicated local user-secrets store (PowerShell 7):
+Create a development client at [Battle.net API Access](https://develop.battle.net/access/clients).
+Store its credentials in the probe's dedicated local user-secrets store
+(Windows PowerShell 5.1 or PowerShell 7):
 
 ```powershell
-dotnet user-secrets set --id cok-forever-api-probe "Blizzard:ClientId" (Read-Host "Client ID")
-dotnet user-secrets set --id cok-forever-api-probe "Blizzard:ClientSecret" (Read-Host "Client secret" -MaskInput)
+$clientId = Read-Host -Prompt 'Blizzard client ID'
+$clientSecret = Read-Host -AsSecureString -Prompt 'Blizzard client secret'
+try {
+    @{
+        'Blizzard:ClientId' = $clientId
+        'Blizzard:ClientSecret' = [System.Net.NetworkCredential]::new('', $clientSecret).Password
+    } | ConvertTo-Json -Compress | dotnet user-secrets set --id cok-forever-api-probe
+} finally {
+    $clientSecret.Dispose()
+}
 ```
 
 The client ID is public; only the client secret is confidential. User secrets live outside

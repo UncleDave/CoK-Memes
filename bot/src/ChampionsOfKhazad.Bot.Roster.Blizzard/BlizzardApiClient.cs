@@ -8,6 +8,8 @@ namespace ChampionsOfKhazad.Bot.Roster.Blizzard;
 public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions options, TimeProvider clock, ILogger<BlizzardApiClient>? logger = null)
     : IDisposable
 {
+    internal const string InvalidQuestDocument = "completed_quest_document";
+    private const string CompletedQuests = "completed_quests";
     private const int MaximumBodyBytes = 2 * 1024 * 1024;
     private const int MaximumCacheBytes = 16 * 1024 * 1024;
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -15,6 +17,7 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
     private int _cacheBytes;
     private BlizzardAppToken? _token;
     private DateTimeOffset _blockedUntil;
+    private DateTimeOffset _questsBlockedUntil;
 
     public async Task<BlizzardDocument> GetAsync(string path, string apiNamespace, CancellationToken cancellationToken)
     {
@@ -34,14 +37,18 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
             path.EndsWith("/professions", StringComparison.Ordinal) ? "professions"
             : path.EndsWith("/roster", StringComparison.Ordinal) ? "roster"
             : path.EndsWith("/character-media", StringComparison.Ordinal) ? "character_media"
+            : path.EndsWith("/quests/completed", StringComparison.Ordinal) ? CompletedQuests
             : "static_data";
+        var questRequest = resourceKind == CompletedQuests;
+        var requestKind = resourceKind;
         await _gate.WaitAsync(cancellationToken);
         try
         {
             var now = clock.GetUtcNow();
-            if (now < _blockedUntil)
+            var blockedUntil = GetBlockedUntil(questRequest);
+            if (now < blockedUntil)
             {
-                logger?.LogDebug("Blizzard {ResourceKind} request skipped; backed off until {BlockedUntilUtc}", resourceKind, _blockedUntil);
+                logger?.LogDebug("Blizzard {ResourceKind} request skipped; backed off until {BlockedUntilUtc}", resourceKind, blockedUntil);
                 throw new BlizzardApiException("Blizzard requests are temporarily backed off after an upstream failure.");
             }
             _cache.TryGetValue(uri.AbsoluteUri, out var cached);
@@ -53,7 +60,9 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
 
             for (var attempt = 0; attempt < 2; attempt++)
             {
+                requestKind = "OAuth";
                 await EnsureTokenAsync(cancellationToken);
+                requestKind = resourceKind;
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
                 request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _token!.Value);
                 if (cached?.ETag is { } etag)
@@ -81,9 +90,9 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
                     return Document(cached);
                 }
                 CheckStatus(response, "resource", resourceKind);
-                var body = await ReadBodyAsync(response.Content, cancellationToken);
+                var body = await ReadBodyAsync(response.Content, cancellationToken, questRequest ? InvalidQuestDocument : null);
                 // Validate JSON before accepting it into the HTTP cache. Shape validation belongs to the source.
-                using var parsed = JsonDocument.Parse(body);
+                using var parsed = ParseBody(body, questRequest);
                 var document = new CachedDocument(
                     body,
                     (response.Content.Headers.LastModified ?? now).UtcDateTime,
@@ -91,12 +100,12 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
                     response.Headers.ETag,
                     response.Content.Headers.LastModified
                 );
-                if (response.Headers.CacheControl?.NoStore != true)
+                if (!questRequest && response.Headers.CacheControl?.NoStore != true)
                     Store(uri.AbsoluteUri, document);
                 else if (_cache.Remove(uri.AbsoluteUri, out var removed))
                     _cacheBytes -= removed.Body.Length;
-                LogCache(resourceKind, "fetched", document, response);
-                return Document(document);
+                LogCache(resourceKind, questRequest ? "fetched_uncached" : "fetched", document, response);
+                return new(parsed.RootElement.Clone(), document.ObservedAtUtc);
             }
             throw new BlizzardApiException("Blizzard authentication could not be renewed.");
         }
@@ -110,8 +119,9 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         }
         catch (Exception)
         {
-            _blockedUntil = clock.GetUtcNow().AddSeconds(60);
-            logger?.LogWarning("Blizzard {ResourceKind} transport or JSON failure; backed off until {BlockedUntilUtc}", resourceKind, _blockedUntil);
+            var until = clock.GetUtcNow().AddSeconds(60);
+            BlockRequestsUntil(until, questOnly: requestKind == CompletedQuests);
+            logger?.LogWarning("Blizzard {ResourceKind} transport or JSON failure; backed off until {BlockedUntilUtc}", requestKind, until);
             throw new BlizzardApiException("Blizzard request failed or returned invalid diagnostic data; private response details were suppressed.");
         }
         finally
@@ -138,19 +148,29 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         var now = clock.GetUtcNow();
         var retry = response.Headers.RetryAfter;
         var until = retry?.Date ?? (retry?.Delta is { } delta ? now.Add(delta) : now.AddSeconds(60));
-        if (
-            response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
-            || (int)response.StatusCode >= 500
-            || resource == "OAuth"
-        )
-            _blockedUntil = until > now ? until : now.AddSeconds(60);
+        var questRequest = resourceKind == CompletedQuests;
+        var sharedFailure = resource == "OAuth" || response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Unauthorized;
+        if (sharedFailure || (int)response.StatusCode >= 500 || (!questRequest && response.StatusCode == HttpStatusCode.Forbidden))
+            BlockRequestsUntil(until > now ? until : now.AddSeconds(60), questOnly: questRequest && !sharedFailure);
+        var blockedUntil = GetBlockedUntil(questRequest);
         logger?.LogDebug(
             "Blizzard {ResourceKind} request failed with HTTP {StatusCode}; backed off until {BlockedUntilUtc}",
             resourceKind ?? resource,
             (int)response.StatusCode,
-            _blockedUntil > now ? (DateTimeOffset?)_blockedUntil : null
+            blockedUntil > now ? (DateTimeOffset?)blockedUntil : null
         );
         throw new BlizzardApiException($"Blizzard {resource} request returned HTTP {(int)response.StatusCode}.", response.StatusCode, resource);
+    }
+
+    private DateTimeOffset GetBlockedUntil(bool questRequest) =>
+        questRequest && _questsBlockedUntil > _blockedUntil ? _questsBlockedUntil : _blockedUntil;
+
+    private void BlockRequestsUntil(DateTimeOffset until, bool questOnly)
+    {
+        if (questOnly)
+            _questsBlockedUntil = until;
+        else
+            _blockedUntil = until;
     }
 
     private void LogCache(string resourceKind, string outcome, CachedDocument document, HttpResponseMessage? response) =>
@@ -192,7 +212,19 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         return new(document.RootElement.Clone(), cached.ObservedAtUtc);
     }
 
-    private static async Task<byte[]> ReadBodyAsync(HttpContent content, CancellationToken cancellationToken)
+    private static JsonDocument ParseBody(byte[] body, bool questRequest)
+    {
+        try
+        {
+            return JsonDocument.Parse(body);
+        }
+        catch (JsonException) when (questRequest)
+        {
+            throw new BlizzardApiException("Blizzard returned an invalid completed-quest document.", resource: InvalidQuestDocument);
+        }
+    }
+
+    private static async Task<byte[]> ReadBodyAsync(HttpContent content, CancellationToken cancellationToken, string? resource = null)
     {
         await using var stream = await content.ReadAsStreamAsync(cancellationToken);
         using var output = new MemoryStream();
@@ -201,7 +233,7 @@ public sealed class BlizzardApiClient(HttpClient http, BlizzardRosterOptions opt
         while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
         {
             if (output.Length + read > MaximumBodyBytes)
-                throw new BlizzardApiException("Blizzard response exceeded the 2 MiB size limit.");
+                throw new BlizzardApiException("Blizzard response exceeded the 2 MiB size limit.", resource: resource);
             await output.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
         }
         return output.ToArray();

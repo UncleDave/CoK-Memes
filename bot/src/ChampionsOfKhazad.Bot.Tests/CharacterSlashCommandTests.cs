@@ -59,6 +59,25 @@ public class CharacterSlashCommandTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData(5301)]
+    public async Task CharacterSheetShowsTheSpecializationNameAndTheBaseSkillRank(int? unlockQuestId)
+    {
+        using var fixture = new RosterFixture();
+        var professions = Professions(265, id: "164", name: "Blacksmithing");
+        fixture.SetMembers(
+            Character(professions: professions with { Skills = [professions.Skills[0] with { Specialization = new("Armorsmith", unlockQuestId) }] })
+        );
+        await fixture.Refresh();
+
+        var (text, overview) = await RunCommandAsync(fixture);
+
+        Assert.Null(text);
+        var embed = Assert.IsType<Embed>(overview, exactMatch: false);
+        Assert.Equal("**Armorsmithing** · 265/300", Assert.Single(embed.Fields).Value);
+    }
+
+    [Theory]
     [InlineData(true, "No professions recorded.")]
     [InlineData(false, "Not available.")]
     [InlineData(null, "Not available.")]

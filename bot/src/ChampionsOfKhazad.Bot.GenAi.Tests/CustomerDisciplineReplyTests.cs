@@ -677,6 +677,74 @@ public class CustomerDisciplineReplyTests
         Assert.Equal(102, character.GetProperty("matchedProfession").GetProperty("skill").GetInt32());
     }
 
+    [Theory]
+    [InlineData("find_guild_characters", null, "reported")]
+    [InlineData("find_guild_characters", 5301, "completed_quest")]
+    [InlineData("find_guild_characters", null, null)]
+    [InlineData("get_guild_leaderboard", 5301, "completed_quest")]
+    public async Task ProfessionToolsReturnSpecializationEvidenceWithoutQuestOrRecipeDetails(string toolName, int? unlockQuestId, string? source)
+    {
+        using var fixture = new Fixture(rosterEnabled: true);
+        var observedAt = new DateTime(2026, 11, 7, 4, 0, 0, DateTimeKind.Utc);
+        fixture.RosterStore.Characters =
+        [
+            new()
+            {
+                Id = "1",
+                FirstName = "Borin",
+                LastName = "Ironhide",
+                ClassName = "Warrior",
+                Level = 60,
+                Professions = new()
+                {
+                    Complete = true,
+                    ObservedAtUtc = observedAt,
+                    Skills =
+                    [
+                        new()
+                        {
+                            Id = "164",
+                            Name = "Blacksmithing",
+                            Skill = 265,
+                            ObservedAtUtc = observedAt,
+                            Specialization = source is null ? null : new("Armorsmith", unlockQuestId),
+                            UnlockQuestsObservedAtUtc = observedAt,
+                            KnownRecipes = [new() { Id = "5326", Name = "Truesilver Gauntlets" }],
+                        },
+                    ],
+                },
+            },
+        ];
+        var tool = Assert.IsAssignableFrom<AIFunction>(fixture.Tools.Create(fixture.Context, true).Single(tool => tool.Name == toolName));
+        var namedLookup = toolName == "find_guild_characters";
+        var arguments = namedLookup
+            ? new AIFunctionArguments { ["name"] = "Borin Ironhide" }
+            : new AIFunctionArguments { ["profession"] = "Armorsmithing" };
+
+        var response = await tool.InvokeAsync(arguments, TestContext.Current.CancellationToken);
+
+        var text = Assert.IsType<JsonElement>(response).GetString()!;
+        using var document = ReadResult(text);
+        var character = Assert.Single(document.RootElement.GetProperty("characters").EnumerateArray());
+        Assert.Equal("Borin Ironhide", character.GetProperty("fullName").GetString());
+        var skill = namedLookup
+            ? Assert.Single(character.GetProperty("professions").GetProperty("skills").EnumerateArray())
+            : character.GetProperty("matchedProfession");
+        var specialization = skill.GetProperty("specialization");
+        if (source is null)
+            Assert.Equal(JsonValueKind.Null, specialization.ValueKind);
+        else
+        {
+            Assert.Equal("Armorsmithing", specialization.GetProperty("name").GetString());
+            Assert.Equal(source, specialization.GetProperty("source").GetString());
+            var fields = specialization.EnumerateObject().Select(property => property.Name).Order(StringComparer.Ordinal);
+            Assert.Equal(new[] { "name", "source" }, fields);
+        }
+        Assert.DoesNotContain("unlockQuest", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("knownRecipes", text);
+        Assert.DoesNotContain("Truesilver Gauntlets", text);
+    }
+
     [Fact]
     public async Task RecipeToolReturnsOnlyMatchingKnowledgeWithChecksFailuresAndCoverage()
     {

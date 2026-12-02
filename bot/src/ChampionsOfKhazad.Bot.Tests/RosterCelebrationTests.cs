@@ -73,6 +73,47 @@ public class RosterCelebrationTests
     }
 
     [Theory]
+    [InlineData(225)]
+    [InlineData(300)]
+    public async Task ProfessionMilestonesKeepTheBaseTrackAndTheSpecializationKnownAtTheCrossing(int threshold)
+    {
+        using var fixture = new RosterFixture();
+        var training = Professions(threshold - 1, id: "164", name: "Blacksmithing");
+        fixture.SetMembers(Character(professions: training));
+        await fixture.Refresh();
+
+        var unlock = new ProfessionSpecialization("Armorsmith", 5301);
+        await Observe(threshold - 1, unlock);
+        Assert.Empty(fixture.Notices.Items);
+        await Observe(threshold, unlock);
+        await Observe(threshold, new("Weaponsmith"));
+
+        var notice = BsonSerializer.Deserialize<RosterNotice>(Assert.Single(fixture.Notices.Items.Values).ToBson());
+        Assert.Equal(training.Skills[0].TrackKey, notice.TrackKey);
+        var batch = Assert.Single(RosterText.NoticeBatches([notice]));
+        if (threshold == 300)
+        {
+            Assert.StartsWith("**Borin Ironhide** — **300 Armorsmithing**\n", batch.Text);
+            Assert.Equal(["First recorded 300 Blacksmithing"], notice.Honours);
+        }
+        else
+            Assert.Equal("[Mock] **Borin Ironhide** reached 225 Armorsmithing!", batch.Text);
+
+        var legacy = notice.ToBsonDocument();
+        legacy.Remove(Field<RosterNotice>(nameof(RosterNotice.Specialization)));
+        Assert.Null(BsonSerializer.Deserialize<RosterNotice>(legacy).Specialization);
+
+        async Task Observe(int rank, ProfessionSpecialization choice)
+        {
+            fixture.Advance();
+            fixture.SetMembers(
+                Character(professions: training with { Skills = [training.Skills[0] with { Skill = rank, Specialization = choice }] })
+            );
+            await fixture.Refresh();
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void SeparatePersonalCapEmbedsDrawTheirOwnGrubTaglines(bool profession)

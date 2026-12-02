@@ -37,6 +37,7 @@ public sealed class GuildRosterService(
                 if (previous.ObservedAtUtc is { } observed && observation.ObservedAtUtc < observed)
                     throw new InvalidDataException("The roster response is older than the accepted observation.");
                 var members = new List<RosterCharacter>();
+                var specializationCandidates = new List<int>();
                 var professionAttempts = 0;
                 var professionUnavailable = 0;
                 var professionFailures = 0;
@@ -82,6 +83,8 @@ public sealed class GuildRosterService(
                                     professionPartial++;
                                 if (member.Professions is { } known && validated.ObservedAtUtc < known.ObservedAtUtc)
                                     professionOlder++;
+                                else
+                                    specializationCandidates.Add(members.Count);
                             }
                             member = member with
                             {
@@ -107,6 +110,7 @@ public sealed class GuildRosterService(
                     }
                     members.Add(member);
                 }
+                await EnrichProfessionSpecializationsAsync(members, specializationCandidates, cancellationToken);
                 if (!previous.ProgressTimesBackfilled)
                     previous = await TryBackfillProgressTimesAsync(previous, cancellationToken);
                 current = previous with
@@ -210,6 +214,32 @@ public sealed class GuildRosterService(
         }
     }
 
+    private async Task EnrichProfessionSpecializationsAsync(List<RosterCharacter> members, List<int> candidates, CancellationToken cancellationToken)
+    {
+        if (candidates.Count == 0)
+            return;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5), clock);
+        using var lookup = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token);
+        foreach (var index in candidates)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (deadline.IsCancellationRequested)
+                return;
+            var member = members[index];
+            try
+            {
+                if (await source.EnrichProfessionSpecializationsAsync(member, lookup.Token) is { } enriched)
+                    members[index] = member with { Professions = enriched };
+            }
+            catch (Exception)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                logger?.LogDebug("Stopping optional profession unlock lookups for this scan; keeping the collected profession data");
+                return;
+            }
+        }
+    }
+
     private async Task<RosterState> TryBackfillProgressTimesAsync(RosterState state, CancellationToken cancellationToken)
     {
         if (state.Progress.All(item => item.RecordedAtUtc.HasValue))
@@ -259,7 +289,21 @@ public sealed class GuildRosterService(
         foreach (var skill in incoming.Skills)
         {
             var previous = old.Skills.FirstOrDefault(item => item.TrackKey == skill.TrackKey);
-            skills[skill.TrackKey] = previous is not null && previous.ObservedAtUtc > skill.ObservedAtUtc ? previous : skill;
+            skills[skill.TrackKey] =
+                previous is not null && previous.ObservedAtUtc > skill.ObservedAtUtc ? previous
+                : skill.Specialization is null && previous?.UnlockQuestsObservedAtUtc is { } questsAt
+                    ? skill with
+                    {
+                        Specialization =
+                            skill.Skill is >= ProfessionSpecialization.MinimumQuestSkill
+                            && previous.Specialization is { UnlockQuestId: not null } recorded
+                                ? recorded
+                                : null,
+                        CompletedUnlockQuestIds = previous.CompletedUnlockQuestIds,
+                        UnlockQuestsObservedAtUtc = questsAt,
+                        UnlockQuestsCheckedAtUtc = previous.UnlockQuestsCheckedAtUtc,
+                    }
+                : skill;
         }
         return incoming with { Skills = skills.Values.ToArray() };
     }

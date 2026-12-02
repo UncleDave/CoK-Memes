@@ -104,7 +104,7 @@ public static partial class RosterText
     {
         var className = Safe(row.Character.ClassName) + (row.FirstClassAtCap ? " 🥇" : "");
         var value = row.Profession is { } skill
-            ? $"{Safe(skill.Name)} {skill.Skill}" + (skill.MaxSkill is { } max ? $"/{max}" : "")
+            ? $"{ProfessionLabel(skill.Name, skill.Specialization)} {skill.Skill}" + (skill.MaxSkill is { } max ? $"/{max}" : "")
             : $"level {row.Character.Level}";
         var line = $"{row.Rank}. **{Safe(row.Character.FullName)}** — {className}, {value}";
         if (milestone.HasValue && row.Value == milestone)
@@ -114,6 +114,8 @@ public static partial class RosterText
 
     private static string DiscordDate(DateTime timestamp) =>
         $"<t:{new DateTimeOffset(timestamp, TimeSpan.Zero).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)}:f>";
+
+    public static string ProfessionLabel(string name, ProfessionSpecialization? specialization) => Safe(specialization?.DisplayName ?? name);
 
     public static IEnumerable<RosterNoticeBatch> NoticeBatches(IEnumerable<RosterNotice> notices, Random? random = null)
     {
@@ -148,7 +150,11 @@ public static partial class RosterText
                 ? CelebrationLine(notice)
                 : (notice.IsMock ? "[Mock] " : "")
                     + $"**{Safe(notice.CharacterName)}** reached "
-                    + (notice.ProfessionName is null ? $"level {notice.Threshold}!" : $"{notice.Threshold} {Safe(notice.ProfessionName)}!");
+                    + (
+                        notice.ProfessionName is { } profession
+                            ? $"{notice.Threshold} {ProfessionLabel(profession, notice.Specialization)}!"
+                            : $"level {notice.Threshold}!"
+                    );
             if (line.Length > limit)
                 throw new InvalidDataException("Roster notice exceeds Discord's message limit.");
             if (length + line.Length + 1 > limit && batch.Count > 0)
@@ -171,7 +177,9 @@ public static partial class RosterText
         var honours = notice.Honours.Select(heading => $"🏆 **{Safe(heading)}**");
         if (notice.Celebration == RosterCelebrationKind.Guild)
             return string.Join('\n', honours);
-        var achievement = notice.ProfessionName is null ? $"level {notice.Threshold}" : $"{notice.Threshold} {Safe(notice.ProfessionName)}";
+        var achievement = notice.ProfessionName is { } profession
+            ? $"{notice.Threshold} {ProfessionLabel(profession, notice.Specialization)}"
+            : $"level {notice.Threshold}";
         var characterClass = notice.ProfessionName is null && notice.ClassName is { } name ? $" · {Safe(name)}" : "";
         return $"**{Safe(notice.CharacterName)}** — **{achievement}**{characterClass}"
             + (notice.Honours.Length > 0 ? "\n" + string.Join('\n', honours) : "");

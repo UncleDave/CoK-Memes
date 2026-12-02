@@ -8,6 +8,10 @@ public record ProfessionSkill
     public int? Skill { get; init; }
     public int? MaxSkill { get; init; }
     public DateTime ObservedAtUtc { get; init; }
+    public ProfessionSpecialization? Specialization { get; init; }
+    public int[]? CompletedUnlockQuestIds { get; init; }
+    public DateTime? UnlockQuestsObservedAtUtc { get; init; }
+    public DateTime? UnlockQuestsCheckedAtUtc { get; init; }
 
     // Null means unavailable; an explicit empty array is a known empty recipe list.
     public KnownRecipe[]? KnownRecipes { get; init; }

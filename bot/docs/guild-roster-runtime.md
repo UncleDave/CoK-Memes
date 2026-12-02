@@ -36,7 +36,9 @@ Default assumptions:
 - Profession responses use `primaries`/`secondaries`, `profession.id/name`, optional
   `tiers[].tier.id`, and nullable `skill_points`/`max_skill_points`. A supplied
   owner ID must match the requested character. Optional `known_recipes` arrays on
-  each profession/tier supply recipe IDs and names for guild crafter lookup.
+  each profession/tier supply recipe IDs and names for guild crafter lookup. An
+  optional `specialization.name` on the profession entry supplies a reported
+  specialisation for its tiers.
 
 The two path templates are configurable so a launch-day routing correction does not
 require a domain rewrite. Templates are paths, not URLs or arbitrary query strings.
@@ -76,9 +78,10 @@ Last-Modified. A 304 retains the previous observation timestamp. Without a sourc
 Last-Modified, the original successful receipt time is used. A cache hit or successful
 check does not relabel an old API document as newly observed gameplay.
 
-429/5xx/authentication failures back off the shared client using Retry-After, or 60
-seconds when absent. Other transport failures also back off for 60 seconds. Apart
-from one token renewal on 401 there are no immediate HTTP retries. Error messages
+Rate limits and authentication failures back off the shared client using Retry-After,
+or 60 seconds when absent. Ordinary endpoints' 5xx and transport failures also back
+off the shared client; completed quests are isolated as described below. Apart from
+one token renewal on 401 there are no immediate HTTP retries. Error messages
 contain status/category, not response bodies, tokens, secrets, or raw inner transport
 exceptions. The worker records a failed refresh while preserving the previous
 accepted roster. Until the first valid response, queries report no usable data or
@@ -149,6 +152,42 @@ requested profession. Counts can overlap, and known complete empty lists
 are not counted as missing. This coverage is independent of pagination and minimum
 skill filters; it is not a claim that the displayed practitioners lack data. These
 counts remain available to Grub for diagnostic questions, not routine message copy.
+
+### Profession specialisations
+
+Base profession boards include all matching practitioners. These boards and
+`/character` use the specialisation name when available. `/leaderboard profession:Armorsmithing` filters
+the Blacksmithing ranks to that recorded branch before ranking and pagination;
+the API name `Armorsmith` works too. A branch spanning several skill tracks
+offers `ID:tier:specialisation` choices. Both boards use the base skill and its
+recorded times. The personal line in a profession milestone uses the label
+known when it crossed; track IDs, thresholds, and guild firsts stay tied to the
+base profession. Discovering or changing a specialisation is not a milestone.
+
+Blizzard's reported name takes precedence. If it is missing, a single matching
+quest branch for Blacksmithing or Engineering supplies the label. If the first
+quest result shows both branches, use the base name. In later results, exactly
+one newly observed branch replaces the stored one; seeing the same branches
+again doesn't change the choice. Compare branches rather than faction quest
+variants or response order. Quest-derived names have no display qualifier.
+Grub can distinguish an unlock from a reported active choice when asked.
+Leatherworking and master-smith branches rely on the explicit field because
+their quests share completion flags. See
+[verified mappings and evidence](forever-api-research.md#profession-specialisations--2-december-2026).
+
+The optional quest pass runs after ordinary profession reads and before milestone
+detection, with a five-second budget across the scan. It checks at most once per
+eligible character per scan, for supported skills at 200 or higher without a
+reported specialisation. Recheck accepted quest results after an hour (including
+no matches) even if professions are unchanged. A failed recheck retains prior
+evidence while the skill remains eligible. Accept only complete quest documents
+for the same owner, at least as recent as the profession document and prior quest
+evidence. Store only the allowlisted unlock IDs, selected branch, and
+observation/check timestamps, not full quest documents. Unavailable or malformed
+character data skips that character. Quest transport errors and 5xx responses
+back off only quest reads; shared rate limits and OAuth backoff still apply.
+
+### Freshness and failures
 
 Level messages use the roster check time for the single date footer. Profession
 messages use the oldest known profession check among the displayed rows. Discord's

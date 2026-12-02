@@ -142,6 +142,7 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
                     var profession = entry.GetProperty("profession");
                     var id = IdValue(profession.GetProperty("id"));
                     var name = Text(profession.GetProperty("name"));
+                    var specialization = ReportedSpecialization(entry);
                     if (entry.TryGetProperty("tiers", out var tiers))
                         foreach (var tier in tiers.EnumerateArray())
                             Add(tier, IdValue(tier.GetProperty("tier").GetProperty("id")));
@@ -157,6 +158,7 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
                                 Skill = Rank(values, "skill_points"),
                                 MaxSkill = Rank(values, "max_skill_points"),
                                 ObservedAtUtc = document.ObservedAtUtc,
+                                Specialization = specialization,
                                 KnownRecipes = Recipes(values),
                             }
                         );
@@ -183,6 +185,70 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
         {
             throw new InvalidDataException("Blizzard professions did not match the expected schema; previous profession data was retained.");
         }
+    }
+
+    public async Task<ProfessionObservation?> EnrichProfessionSpecializationsAsync(RosterCharacter character, CancellationToken cancellationToken)
+    {
+        var now = clock.GetUtcNow().UtcDateTime;
+        if (character.Id is null || character.Professions is not { } professions || !professions.Skills.Any(NeedsCheck))
+            return null;
+
+        BlizzardDocument document;
+        try
+        {
+            document = await api.GetAsync(CharacterProfilePath(character) + "/quests/completed", options.ProfileNamespace, cancellationToken);
+        }
+        catch (BlizzardApiException exception)
+            when (exception.Resource == BlizzardApiClient.InvalidQuestDocument
+                || (exception.Resource == "resource" && exception.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.NotFound)
+            )
+        {
+            return null;
+        }
+
+        var checkedAt = clock.GetUtcNow().UtcDateTime;
+        var root = document.Data;
+        if (
+            document.ObservedAtUtc < professions.ObservedAtUtc
+            || document.ObservedAtUtc > checkedAt.AddMinutes(1)
+            || root.ValueKind != JsonValueKind.Object
+            || !HasCompleteQuestList(root)
+            || !root.TryGetProperty("character", out var owner)
+            || owner.ValueKind != JsonValueKind.Object
+            || !owner.TryGetProperty("id", out var id)
+            || IdValueOrNull(id) != character.Id
+            || !root.TryGetProperty("quests", out var quests)
+            || quests.ValueKind != JsonValueKind.Array
+        )
+            return null;
+
+        var completedUnlocks = new HashSet<int>();
+        foreach (var quest in quests.EnumerateArray())
+        {
+            if (
+                quest.ValueKind != JsonValueKind.Object
+                || !quest.TryGetProperty("id", out var questId)
+                || questId.ValueKind != JsonValueKind.Number
+                || !questId.TryGetInt32(out var value)
+                || value <= 0
+            )
+                return null;
+            if (ForeverProfessionUnlocks.IsUnlockQuest(value))
+                completedUnlocks.Add(value);
+        }
+
+        return professions with
+        {
+            Skills = professions
+                .Skills.Select(skill =>
+                    NeedsCheck(skill) && (skill.UnlockQuestsObservedAtUtc is not { } previous || document.ObservedAtUtc >= previous)
+                        ? ForeverProfessionUnlocks.Apply(skill, completedUnlocks, document.ObservedAtUtc, checkedAt)
+                        : skill
+                )
+                .ToArray(),
+        };
+
+        bool NeedsCheck(ProfessionSkill skill) => skill.ObservedAtUtc == professions.ObservedAtUtc && ForeverProfessionUnlocks.NeedsCheck(skill, now);
     }
 
     public async Task<Uri?> GetCharacterPortraitAsync(RosterCharacter character, CancellationToken cancellationToken)
@@ -266,9 +332,10 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
     }
 
     private static string IdValue(JsonElement value) =>
-        value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out var id) && id > 0
-            ? id.ToString(CultureInfo.InvariantCulture)
-            : throw new InvalidDataException("Expected a positive stable Blizzard ID.");
+        IdValueOrNull(value) ?? throw new InvalidDataException("Expected a positive stable Blizzard ID.");
+
+    private static string? IdValueOrNull(JsonElement value) =>
+        value.ValueKind == JsonValueKind.Number && value.TryGetUInt64(out var id) && id > 0 ? id.ToString(CultureInfo.InvariantCulture) : null;
 
     private static string Text(JsonElement value) =>
         value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString())
@@ -277,6 +344,16 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
 
     private static int? Rank(JsonElement value, string field) =>
         value.TryGetProperty(field, out var rank) && rank.ValueKind != JsonValueKind.Null ? rank.GetInt32() : null;
+
+    private static ProfessionSpecialization? ReportedSpecialization(JsonElement entry) =>
+        entry.TryGetProperty("specialization", out var specialization)
+        && specialization.ValueKind == JsonValueKind.Object
+        && specialization.TryGetProperty("name", out var name)
+        && name.ValueKind == JsonValueKind.String
+        && name.GetString()?.Trim() is { Length: > 0 and <= 100 } value
+        && !value.Any(char.IsControl)
+            ? new(value)
+            : null;
 
     private static KnownRecipe[]? Recipes(JsonElement values)
     {
@@ -293,4 +370,9 @@ public sealed class BlizzardGuildRosterSource(BlizzardApiClient api, BlizzardRos
     private static bool HasNext(JsonElement root) =>
         root.TryGetProperty("_links", out var links) && links.TryGetProperty("next", out var next) && next.ValueKind != JsonValueKind.Null
         || root.TryGetProperty("page_count", out var pages) && pages.GetInt32() > 1;
+
+    private static bool HasCompleteQuestList(JsonElement root) =>
+        (!root.TryGetProperty("_links", out var links) || links.ValueKind == JsonValueKind.Object)
+        && (!root.TryGetProperty("page_count", out var pages) || (pages.ValueKind == JsonValueKind.Number && pages.TryGetInt32(out _)))
+        && !HasNext(root);
 }

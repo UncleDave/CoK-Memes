@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json.Nodes;
 using ChampionsOfKhazad.Bot.Roster;
 using ChampionsOfKhazad.Bot.Roster.Blizzard;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 
 namespace ChampionsOfKhazad.Bot.Tests;
 
@@ -21,6 +23,256 @@ public class BlizzardGuildRosterSourceTests
           "secondaries":[{"profession":{"id":185,"name":"Cooking"},"skill_points":0,"max_skill_points":75}]}
         """;
     private const string AvatarUrl = "https://render.worldofwarcraft.com/forever-eu/character/7/1001-avatar.jpg";
+
+    [Fact]
+    public async Task ReadsTheReportedSpecializationFromThePrimaryProfessionWithoutAnotherRequest()
+    {
+        using var fixture = new Fixture
+        {
+            ProfessionJson = """
+                {"character":{"id":1001},"primaries":[{"profession":{"id":202,"name":"Engineering"},
+                  "specialization":{"name":"Goblin Engineer"},
+                  "tiers":[{"tier":{"id":1},"skill_points":300,"max_skill_points":300}]}],"secondaries":[]}
+                """,
+        };
+        var member = Assert.Single((await fixture.Source.GetRosterAsync(fixture.Token)).Characters);
+        var calls = fixture.Requests.Count;
+
+        var skill = Assert.Single((await fixture.Source.GetProfessionsAsync(member, fixture.Token))!.Skills);
+
+        Assert.Equal("Engineering", skill.Name);
+        Assert.Equal(new ProfessionSpecialization("Goblin Engineer"), skill.Specialization);
+        Assert.Equal(calls + 1, fixture.Requests.Count);
+    }
+
+    [Fact]
+    public async Task UsesTheCompletedArmorsmithQuestWhenBlizzardDoesNotReportTheSpecialization()
+    {
+        using var fixture = new Fixture
+        {
+            ProfessionJson = """
+                {"character":{"id":1001},"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},
+                  "tiers":[{"tier":{"id":1},"skill_points":265,"max_skill_points":300}]}],"secondaries":[]}
+                """,
+            CompletedQuestsJson = """{"character":{"id":1001},"quests":[{"id":5301,"name":"The Art of the Armorsmith"}]}""",
+        };
+        fixture.LastModified = fixture.Clock.Now;
+        using var memory = new RosterFixture();
+        using var service = new GuildRosterService(memory.Options, fixture.Source, memory.Store, memory.Notices, fixture.Clock);
+
+        await service.RefreshAsync(fixture.Token, force: true);
+        memory.Store.States[service.ScopeId] = BsonSerializer.Deserialize<RosterState>(memory.Store.States[service.ScopeId].ToBson());
+        fixture.Clock.Now = fixture.Clock.Now.AddSeconds(601);
+        await service.RefreshAsync(fixture.Token, force: true);
+
+        var member = Assert.Single(memory.Store.States[service.ScopeId].Characters);
+        var skill = Assert.Single(member.Professions!.Skills);
+        Assert.Equal(new ProfessionSpecialization("Armorsmith", 5301), skill.Specialization);
+        Assert.Equal(265, skill.Skill);
+        Assert.False(member.ProfessionRefreshFailed);
+        Assert.Single(fixture.CompletedQuestRequests);
+    }
+
+    [Fact]
+    public async Task RechecksUnchangedProfessionsForNewUnlocksWithoutAcceptingOlderQuestEvidence()
+    {
+        using var fixture = new Fixture
+        {
+            ProfessionJson = """
+                {"character":{"id":1001},"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},
+                  "skill_points":265,"max_skill_points":300}],"secondaries":[]}
+                """,
+        };
+        var originalTime = fixture.Clock.Now;
+        fixture.LastModified = originalTime;
+        using var memory = new RosterFixture();
+        using var service = new GuildRosterService(memory.Options, fixture.Source, memory.Store, memory.Notices, fixture.Clock);
+
+        await service.RefreshAsync(fixture.Token, force: true);
+        Assert.Null(Track().Specialization);
+
+        fixture.NotModified = true;
+        fixture.CompletedQuestsJson = """{"character":{"id":1001},"quests":[{"id":5301}]}""";
+        fixture.CompletedQuestsLastModified = originalTime.AddMinutes(5);
+        fixture.Clock.Now = originalTime.AddSeconds(601);
+        await service.RefreshAsync(fixture.Token, force: true);
+        Assert.Single(fixture.CompletedQuestRequests);
+
+        fixture.Clock.Now = originalTime.AddHours(1);
+        await service.RefreshAsync(fixture.Token, force: true);
+        Assert.Equal(new("Armorsmith", 5301), Track().Specialization);
+        Assert.Equal(originalTime.UtcDateTime, Track().ObservedAtUtc);
+
+        fixture.CompletedQuestsJson = """{"character":{"id":1001},"quests":[]}""";
+        fixture.CompletedQuestsLastModified = originalTime;
+        fixture.Clock.Now = originalTime.AddHours(2);
+        await service.RefreshAsync(fixture.Token, force: true);
+        Assert.Equal(new("Armorsmith", 5301), Track().Specialization);
+        Assert.Equal(3, fixture.CompletedQuestRequests.Count());
+        Assert.Empty(memory.Notices.Items);
+
+        ProfessionSkill Track() => Assert.Single(Assert.Single(memory.Store.States[service.ScopeId].Characters).Professions!.Skills);
+    }
+
+    [Fact]
+    public async Task ANewQuestBranchReplacesThePreviousOneWithoutGuessingFromListOrder()
+    {
+        const string professionJson = """
+            {"character":{"id":1001},"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},
+              "skill_points":265,"max_skill_points":300}],"secondaries":[]}
+            """;
+        using var fixture = new Fixture { ProfessionJson = professionJson };
+        using var memory = new RosterFixture();
+        using var service = new GuildRosterService(memory.Options, fixture.Source, memory.Store, memory.Notices, fixture.Clock);
+
+        await Observe("""[{"id":5301}]""");
+        Assert.Equal(new("Armorsmith", 5301), Specialization());
+
+        await Observe("""[{"id":5283},{"id":5301},{"id":5302}]""");
+        Assert.Equal(new("Weaponsmith", 5302), Specialization());
+
+        memory.Store.States[service.ScopeId] = BsonSerializer.Deserialize<RosterState>(memory.Store.States[service.ScopeId].ToBson());
+        await Observe("""[{"id":5302},{"id":5301},{"id":5283}]""");
+        Assert.Equal(new("Weaponsmith", 5302), Specialization());
+
+        fixture.ProfessionJson = professionJson.Replace(
+            "\"skill_points\":265",
+            "\"specialization\":{\"name\":\"Armorsmith\"},\"skill_points\":265",
+            StringComparison.Ordinal
+        );
+        await Observe("""[{"id":5302}]""");
+        Assert.Equal(new("Armorsmith"), Specialization());
+        Assert.Equal(3, fixture.CompletedQuestRequests.Count());
+        Assert.Empty(memory.Notices.Items);
+
+        async Task Observe(string quests)
+        {
+            fixture.Clock.Now = fixture.Clock.Now.AddSeconds(601);
+            fixture.CompletedQuestsJson = $$"""{"character":{"id":1001},"quests":{{quests}}}""";
+            await service.RefreshAsync(fixture.Token, force: true);
+        }
+
+        ProfessionSpecialization? Specialization() =>
+            Assert.Single(Assert.Single(memory.Store.States[service.ScopeId].Characters).Professions!.Skills).Specialization;
+    }
+
+    [Theory]
+    [InlineData(164, "[{\"id\":5284}]", "Weaponsmith")]
+    [InlineData(202, "[{\"id\":3639}]", "Goblin Engineer")]
+    [InlineData(202, "[{\"id\":3641},{\"id\":3643}]", "Gnomish Engineer")]
+    [InlineData(164, "[{\"id\":5301},{\"id\":5302}]", null)]
+    [InlineData(164, "[{\"id\":5306}]", null)]
+    [InlineData(165, "[{\"id\":5145},{\"id\":5146},{\"id\":5148}]", null)]
+    public async Task OnlyBranchSpecificUnambiguousUnlockEvidenceNamesASpecialization(int professionId, string quests, string? expected)
+    {
+        using var fixture = new Fixture
+        {
+            ProfessionJson = $$"""
+                {"character":{"id":1001},"primaries":[{"profession":{"id":{{professionId}},"name":"Profession"},
+                  "skill_points":265,"max_skill_points":300}],"secondaries":[]}
+                """,
+            CompletedQuestsJson = $$"""{"character":{"id":1001},"quests":{{quests}}}""",
+        };
+        using var memory = new RosterFixture();
+        using var service = new GuildRosterService(memory.Options, fixture.Source, memory.Store, memory.Notices, fixture.Clock);
+
+        await service.RefreshAsync(fixture.Token, force: true);
+
+        var skill = Assert.Single(Assert.Single(memory.Store.States[service.ScopeId].Characters).Professions!.Skills);
+        Assert.Equal(expected, skill.Specialization?.Name);
+        if (professionId == 165)
+            Assert.Empty(fixture.CompletedQuestRequests);
+    }
+
+    [Theory]
+    [InlineData(9999, false)]
+    [InlineData(1001, true)]
+    public async Task AnotherCharactersOrOlderQuestsDoNotSupplyARecordedUnlock(int owner, bool older)
+    {
+        using var fixture = new Fixture
+        {
+            ProfessionJson = """
+                {"character":{"id":1001},"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},
+                  "skill_points":265,"max_skill_points":300}],"secondaries":[]}
+                """,
+            CompletedQuestsJson = $$"""{"character":{"id":{{owner}}},"quests":[{"id":5301}]}""",
+        };
+        if (older)
+            fixture.CompletedQuestsLastModified = fixture.Clock.Now.AddMinutes(-1);
+        using var memory = new RosterFixture();
+        using var service = new GuildRosterService(memory.Options, fixture.Source, memory.Store, memory.Notices, fixture.Clock);
+
+        await service.RefreshAsync(fixture.Token, force: true);
+
+        var member = Assert.Single(memory.Store.States[service.ScopeId].Characters);
+        var skill = Assert.Single(member.Professions!.Skills);
+        Assert.Null(skill.Specialization);
+        Assert.Equal(265, skill.Skill);
+        Assert.False(member.ProfessionRefreshFailed);
+        Assert.Single(fixture.CompletedQuestRequests);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task QuestFailureKeepsBothMilestonesAndOnlySharedRateLimitsBlockOrdinaryReads(HttpStatusCode questStatus)
+    {
+        using var fixture = new Fixture
+        {
+            ProfessionJson = """
+                {"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},"skill_points":224,"max_skill_points":300}],"secondaries":[]}
+                """,
+        };
+        fixture.RosterJson = TwoMemberRoster();
+        using var memory = new RosterFixture();
+        using var service = new GuildRosterService(memory.Options, fixture.Source, memory.Store, memory.Notices, fixture.Clock);
+
+        await service.RefreshAsync(fixture.Token, force: true);
+        fixture.Clock.Now = fixture.Clock.Now.AddSeconds(601);
+        fixture.ProfessionJson = fixture.ProfessionJson.Replace("224", "225", StringComparison.Ordinal);
+        fixture.CompletedQuestsStatus = questStatus;
+        await service.RefreshAsync(fixture.Token, force: true);
+
+        Assert.All(memory.Store.States[service.ScopeId].Characters, character =>
+        {
+            Assert.Equal(225, Assert.Single(character.Professions!.Skills).Skill);
+            Assert.False(character.ProfessionRefreshFailed);
+        });
+        Assert.Equal(["id:1001", "id:1002"], memory.Notices.Items.Values.Select(notice => notice.CharacterKey).Order().ToArray());
+        fixture.Clock.Now = fixture.Clock.Now.AddSeconds(61);
+        if (questStatus == HttpStatusCode.TooManyRequests)
+            await Assert.ThrowsAsync<BlizzardApiException>(() => service.RefreshAsync(fixture.Token, force: true));
+        else
+            await service.RefreshAsync(fixture.Token, force: true);
+    }
+
+    [Theory]
+    [InlineData("invalid JSON")]
+    [InlineData("""{"character":{"id":0},"quests":[{"id":5301}]}""")]
+    [InlineData("""{"_links":null,"character":{"id":1001},"quests":[{"id":5301}]}""")]
+    public async Task InvalidQuestDocumentDoesNotHideAnotherCharactersUnlockOrBlockPortraits(string firstCharacterQuests)
+    {
+        using var fixture = new Fixture
+        {
+            RosterJson = TwoMemberRoster(),
+            ProfessionJson = """
+                {"primaries":[{"profession":{"id":164,"name":"Blacksmithing"},"skill_points":265,"max_skill_points":300}],"secondaries":[]}
+                """,
+            CompletedQuestsByPath = path =>
+                path.Contains("/borin-ironhide/", StringComparison.Ordinal)
+                    ? firstCharacterQuests
+                    : """{"character":{"id":1002},"quests":[{"id":5301}]}""",
+        };
+        using var memory = new RosterFixture();
+        using var service = new GuildRosterService(memory.Options, fixture.Source, memory.Store, memory.Notices, fixture.Clock);
+
+        await service.RefreshAsync(fixture.Token, force: true);
+
+        var members = memory.Store.States[service.ScopeId].Characters;
+        Assert.Null(Assert.Single(members[0].Professions!.Skills).Specialization);
+        Assert.Equal(new("Armorsmith", 5301), Assert.Single(members[1].Professions!.Skills).Specialization);
+        Assert.Equal(AvatarUrl, (await fixture.Source.GetCharacterPortraitAsync(members[0], fixture.Token))?.AbsoluteUri);
+    }
 
     [Fact]
     public async Task CollectsKnownRecipesFromTieredAndUntieredProfessionsWithoutFollowingRecipeLinks()
@@ -575,6 +827,18 @@ public class BlizzardGuildRosterSourceTests
     private static string CharacterMedia(int owner = 1001, string key = "avatar", string value = AvatarUrl) =>
         $$"""{"character":{"id":{{owner}}},"assets":[{"key":"{{key}}","value":"{{value}}"}]}""";
 
+    private static string TwoMemberRoster()
+    {
+        var roster = JsonNode.Parse(Roster)!;
+        var members = roster["members"]!.AsArray();
+        var second = members[0]!.DeepClone();
+        second["character"]!["id"] = 1002;
+        second["character"]!["name"] = "Karg";
+        second["character"]!.AsObject().Remove("key");
+        members.Add(second);
+        return roster.ToJsonString();
+    }
+
     private static async Task QueueSoloLevelSixtyAsync(Fixture fixture, GuildRosterService service)
     {
         fixture.RosterJson = Roster.Replace("\"level\":19", "\"level\":59", StringComparison.Ordinal);
@@ -589,10 +853,13 @@ public class BlizzardGuildRosterSourceTests
         public TestClock Clock { get; } = new();
         public string RosterJson { get; set; } = Roster;
         public string ProfessionJson { get; set; } = Professions;
+        public string CompletedQuestsJson { get; set; } = """{"character":{"id":1001},"quests":[]}""";
+        public Func<string, string>? CompletedQuestsByPath { get; init; }
         public string MediaJson { get; set; } = CharacterMedia();
         public Func<CancellationToken, Task>? BeforeMediaResponse { get; set; }
         public HttpStatusCode ResourceStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode ProfessionStatus { get; set; } = HttpStatusCode.OK;
+        public HttpStatusCode CompletedQuestsStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode MediaStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode OAuthStatus { get; set; } = HttpStatusCode.OK;
         public HttpStatusCode ClassStatus { get; set; } = HttpStatusCode.OK;
@@ -600,12 +867,15 @@ public class BlizzardGuildRosterSourceTests
         public int? RosterCacheSeconds { get; set; }
         public int AgeSeconds { get; set; }
         public DateTimeOffset? LastModified { get; set; }
+        public DateTimeOffset? CompletedQuestsLastModified { get; set; }
         public bool NotModified { get; set; }
         public bool NoStore { get; set; }
         public bool UnauthorizedOnce { get; set; }
         public int OAuthCalls { get; private set; }
         public List<Request> Requests { get; } = [];
         public IEnumerable<Request> MediaRequests => Requests.Where(request => request.Path.EndsWith("/character-media", StringComparison.Ordinal));
+        public IEnumerable<Request> CompletedQuestRequests =>
+            Requests.Where(request => request.Path.EndsWith("/quests/completed", StringComparison.Ordinal));
         public BlizzardGuildRosterSource Source { get; }
         public RosterDiagnosticLogger<BlizzardApiClient> Logger { get; } = new();
         private readonly BlizzardApiClient _api;
@@ -650,6 +920,12 @@ public class BlizzardGuildRosterSourceTests
                 return Response(HttpStatusCode.NotModified, "");
             if (request.RequestUri.AbsolutePath.EndsWith("/professions", StringComparison.Ordinal))
                 return Response(ProfessionStatus, ProfessionJson);
+            if (request.RequestUri.AbsolutePath.EndsWith("/quests/completed", StringComparison.Ordinal))
+            {
+                var response = Response(CompletedQuestsStatus, CompletedQuestsByPath?.Invoke(request.RequestUri.AbsolutePath) ?? CompletedQuestsJson);
+                response.Content.Headers.LastModified = CompletedQuestsLastModified ?? response.Content.Headers.LastModified;
+                return response;
+            }
             if (request.RequestUri.AbsolutePath.EndsWith("/character-media", StringComparison.Ordinal))
             {
                 if (BeforeMediaResponse is not null)

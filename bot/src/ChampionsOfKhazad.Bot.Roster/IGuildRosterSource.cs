@@ -8,5 +8,7 @@ public interface IGuildRosterSource
     bool HasSeparateProfessionRequests { get; }
     Task<RosterObservation> GetRosterAsync(CancellationToken cancellationToken);
     Task<ProfessionObservation?> GetProfessionsAsync(RosterCharacter character, CancellationToken cancellationToken);
+    Task<ProfessionObservation?> EnrichProfessionSpecializationsAsync(RosterCharacter character, CancellationToken cancellationToken) =>
+        Task.FromResult<ProfessionObservation?>(null);
     Task<Uri?> GetCharacterPortraitAsync(RosterCharacter character, CancellationToken cancellationToken) => Task.FromResult<Uri?>(null);
 }

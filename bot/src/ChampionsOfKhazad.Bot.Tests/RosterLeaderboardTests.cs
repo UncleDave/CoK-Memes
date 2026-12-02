@@ -6,6 +6,66 @@ namespace ChampionsOfKhazad.Bot.Tests;
 public class RosterLeaderboardTests
 {
     [Fact]
+    public async Task SpecializationNamesAppearOnBaseRowsAndCanFilterBeforeRankingAndPagination()
+    {
+        using var fixture = new RosterFixture();
+        var blacksmithing = Professions(300, id: "164", name: "Blacksmithing", tier: "classic");
+        var otherSmiths = Enumerable
+            .Range(1, 11)
+            .Select(index => Character($"smith{index}", 60, $"Smith{index:D2}", professions: blacksmithing))
+            .ToArray();
+        var reported = Character("reported", 60, "Bravo", professions: Specialized(275, new("Armorsmith")));
+        var quest = Character("quest", 60, "Alpha", professions: Specialized(265, new("Armorsmith", 5301)));
+        fixture.SetMembers([.. otherSmiths, reported, quest]);
+        await fixture.Refresh();
+
+        var basePage = await fixture.Queries.QueryAsync(50, page: 2, profession: "Blacksmithing", cancellationToken: fixture.Token);
+        var baseText = string.Join('\n', RosterText.Leaderboard(basePage));
+        Assert.Equal(13, basePage.TotalCount);
+        Assert.Contains("Blacksmithing leaderboard", baseText);
+        Assert.Contains("Blacksmithing 300/300", baseText);
+        Assert.Contains("Armorsmithing 275/300\n", baseText);
+        Assert.Contains("Armorsmithing 265/300\n", baseText);
+
+        var specPage = await fixture.Queries.QueryAsync(50, profession: "Armorsmithing", cancellationToken: fixture.Token);
+        var specText = string.Join('\n', RosterText.Leaderboard(specPage));
+        Assert.Contains("Armorsmithing leaderboard", specText);
+        Assert.Equal(2, specPage.TotalCount);
+        Assert.Equal(["reported", "quest"], specPage.Rows.Select(row => row.Character.Id));
+        Assert.Equal([1, 2], specPage.Rows.Select(row => row.Rank));
+        var byAlias = await fixture.Queries.QueryAsync(50, profession: "Armorsmith", cancellationToken: fixture.Token);
+        Assert.Equal(specText, string.Join('\n', RosterText.Leaderboard(byAlias)));
+
+        ProfessionObservation Specialized(int rank, ProfessionSpecialization choice) =>
+            blacksmithing with
+            {
+                Skills = [blacksmithing.Skills[0] with { Skill = rank, Specialization = choice }],
+            };
+    }
+
+    [Fact]
+    public async Task AmbiguousSpecializationChoicesKeepTheBranchWhenSelectingATier()
+    {
+        using var fixture = new RosterFixture();
+        var baseTrack = Professions(265, id: "164", name: "Blacksmithing", tier: "one");
+        var track = baseTrack.Skills[0];
+        var armorsmith = track with { Specialization = new("Armorsmith") };
+        fixture.SetMembers(
+            Character("armorsmith", professions: baseTrack with { Skills = [armorsmith, armorsmith with { Tier = "two" }] }),
+            Character("weaponsmith", professions: baseTrack with { Skills = [track with { Specialization = new("Weaponsmith") }] })
+        );
+        await fixture.Refresh();
+
+        var ambiguous = await fixture.Queries.QueryAsync(50, profession: "Armorsmithing", cancellationToken: fixture.Token);
+        Assert.Equal("ambiguous_profession", ambiguous.Status);
+        Assert.Equal(["164:one:Armorsmithing", "164:two:Armorsmithing"], ambiguous.ProfessionChoices);
+
+        var page = await fixture.Queries.QueryAsync(50, profession: ambiguous.ProfessionChoices[0], cancellationToken: fixture.Token);
+        Assert.Equal("Armorsmithing", page.Profession);
+        Assert.Equal("armorsmith", Assert.Single(page.Rows).Character.Id);
+    }
+
+    [Fact]
     public async Task RecordedLevelUpsBreakTiesAcrossPagesWithoutRequiringMilestoneDelivery()
     {
         using var fixture = new RosterFixture();

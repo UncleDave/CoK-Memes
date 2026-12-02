@@ -15,17 +15,17 @@ internal class RosterTools(GuildRosterQueries roster, IMessageContext context, I
             AIFunctionFactory.Create(
                 LeaderboardAsync,
                 "get_guild_leaderboard",
-                "Read the current guild's level leaderboard, or a profession leaderboard. Ten characters per page. Known recording times break ties in levels or skill ranks. Use this instead of lore for current levels/professions. Preserve mock status and actual refresh failures. For routine freshness copy, use only a last-checked date from the relevant check timestamps, not source observation age or coverage diagnostics; data is not live. No Discord ownership, recipe knowledge, or actual achievement times can be inferred."
+                "Read the current guild's level leaderboard, or a profession leaderboard optionally filtered by specialization name. Ten characters per page. Known recording times break ties in levels or skill ranks. Use this instead of lore for current levels/professions. Preserve mock status and actual refresh failures. For routine freshness copy, use only a last-checked date from the relevant check timestamps, not source observation age or coverage diagnostics; data is not live. No Discord ownership, recipe knowledge, or actual achievement times can be inferred."
             ),
             AIFunctionFactory.Create(
                 CharactersAsync,
                 "find_guild_characters",
-                "Find current guild characters by Firstname Lastname or a partial name. Forever has no realms. Return all relevant matches/pages rather than guessing which character is meant. Mock data must be labelled mock. Missing/failed data is not proof a character does not exist."
+                "Find current guild characters by Firstname Lastname or a partial name, including their recorded professions and specialization evidence. Forever has no realms. Return all relevant matches/pages rather than guessing which character is meant. Mock data must be labelled mock. Missing/failed data is not proof a character does not exist."
             ),
             AIFunctionFactory.Create(
                 ProfessionMembersAsync,
                 "find_guild_profession_members",
-                "Find current guild characters with a profession, optionally at a minimum skill rank. Includes secondary professions when known. Follow pages and resolve ambiguous profession tiers. Unknown coverage is not proof nobody has a profession; ranks do not prove recipe knowledge."
+                "Find current guild characters with a profession or recorded specialization, optionally at a minimum skill rank. Includes secondary professions when known. Follow pages and resolve ambiguous profession tiers. Unknown coverage is not proof nobody has a profession or specialization; ranks do not prove recipe knowledge."
             ),
             AIFunctionFactory.Create(
                 RecipeCraftersAsync,
@@ -35,7 +35,7 @@ internal class RosterTools(GuildRosterQueries roster, IMessageContext context, I
         ];
 
     public Task<string> LeaderboardAsync(
-        [Description("Optional profession name, skill-line ID, or ID:tier from an ambiguous result; omit for character level.")]
+        [Description("Optional profession or specialization name, skill-line ID, or exact professionChoices entry; omit for character level.")]
             string? profession = null,
         [Description("One-based page number. Each page has up to ten characters.")] int page = 1,
         CancellationToken cancellationToken = default
@@ -48,7 +48,7 @@ internal class RosterTools(GuildRosterQueries roster, IMessageContext context, I
     ) => string.IsNullOrWhiteSpace(name) ? Task.FromResult("Supply a character name.") : QueryAsync(page, null, name, null, cancellationToken);
 
     public Task<string> ProfessionMembersAsync(
-        [Description("Profession name, skill-line ID, or ID:tier from an ambiguous result.")] string profession,
+        [Description("Profession or specialization name, skill-line ID, or exact professionChoices entry.")] string profession,
         [Description("Optional minimum skill rank, zero or greater.")] int? minimumSkill = null,
         int page = 1,
         CancellationToken cancellationToken = default
@@ -83,7 +83,7 @@ internal class RosterTools(GuildRosterQueries roster, IMessageContext context, I
         }
     }
 
-    // Ordinary roster tools must not include every recipe for every returned character.
+    // Ordinary roster tools omit recipe lists and raw unlock-quest details.
     private static object? ProfessionSummary(ProfessionSkill? skill) =>
         skill is null
             ? null
@@ -96,6 +96,9 @@ internal class RosterTools(GuildRosterQueries roster, IMessageContext context, I
                 skill.MaxSkill,
                 skill.ObservedAtUtc,
                 skill.TrackKey,
+                specialization = skill.Specialization is { } specialization
+                    ? new { name = specialization.DisplayName, source = specialization.UnlockQuestId is null ? "reported" : "completed_quest" }
+                    : null,
             };
 
     private async Task<string> QueryAsync(int page, string? profession, string? name, int? minimumSkill, CancellationToken cancellationToken)

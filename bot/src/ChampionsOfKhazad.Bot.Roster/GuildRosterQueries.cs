@@ -229,9 +229,29 @@ public class GuildRosterQueries(GuildRosterOptions options, GuildRosterService s
                 string.Equals(skill.Id, profession, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(skill.Name, profession, StringComparison.OrdinalIgnoreCase)
                 || string.Equals($"{skill.Id}:{skill.Tier}", profession, StringComparison.OrdinalIgnoreCase);
-            var matches = members
-                .SelectMany(member => (member.Professions?.Skills ?? []).Where(Matches).Select(skill => (Member: member, Skill: skill)))
-                .ToArray();
+            var skills = members.SelectMany(member => (member.Professions?.Skills ?? []).Select(skill => (Member: member, Skill: skill)));
+            var matches = skills.Where(item => Matches(item.Skill)).ToArray();
+            string? specializationName = null;
+            if (matches.Length == 0)
+            {
+                var parts = profession.Split(':', 3);
+                var requested = ProfessionSpecialization.NormalizeName(parts.Length == 3 ? parts[2] : profession);
+                matches = skills
+                    .Where(item =>
+                        item.Skill.Specialization is { } specialization
+                        && string.Equals(specialization.DisplayName, requested, StringComparison.OrdinalIgnoreCase)
+                        && (
+                            parts.Length != 3
+                            || string.Equals($"{item.Skill.Id}:{item.Skill.Tier}", $"{parts[0]}:{parts[1]}", StringComparison.OrdinalIgnoreCase)
+                        )
+                    )
+                    .ToArray();
+                if (matches.Length > 0)
+                {
+                    specializationName = matches[0].Skill.Specialization!.DisplayName;
+                    result = result with { Profession = specializationName };
+                }
+            }
             var tracks = matches.Select(item => item.Skill.TrackKey).Distinct(StringComparer.Ordinal).ToArray();
             var unavailable = members.Where(member => member.Professions is null).ToArray();
             var partial = members.Where(member => member.Professions is { Complete: false }).ToArray();
@@ -252,7 +272,11 @@ public class GuildRosterQueries(GuildRosterOptions options, GuildRosterService s
             };
             if (tracks.Length > 1)
             {
-                var choices = matches.Select(item => $"{item.Skill.Id}:{item.Skill.Tier}").Distinct().Order(StringComparer.Ordinal).ToArray();
+                var choices = matches
+                    .Select(item => $"{item.Skill.Id}:{item.Skill.Tier}" + (specializationName is null ? "" : $":{specializationName}"))
+                    .Distinct()
+                    .Order(StringComparer.Ordinal)
+                    .ToArray();
                 var pages = (choices.Length + PageSize - 1) / PageSize;
                 return result with
                 {

@@ -38,7 +38,7 @@ public static class SlashCommands
         new SlashCommandBuilder()
             .WithName("leaderboard")
             .WithDescription("Show guild character or profession ranks")
-            .AddOption("profession", ApplicationCommandOptionType.String, "Profession name or skill-line ID")
+            .AddOption("profession", ApplicationCommandOptionType.String, "Profession, specialisation, or skill-line ID")
             .AddOption(
                 new SlashCommandOptionBuilder()
                     .WithName("page")

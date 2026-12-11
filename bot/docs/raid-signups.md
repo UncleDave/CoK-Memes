@@ -10,8 +10,7 @@ sign-ups are set for 19:30 `Europe/Copenhagen` and 210 minutes. A Wednesday run
 targets the following Wednesday and Thursday:
 
 - **Wednesday:** The Barrow Deeps (10 players).
-- **Thursday:** Hyjal Summit (20 players), followed by Onyxia only if time allows.
-  The Thursday description is a note, not a separate Onyxia sign-up.
+- **Thursday:** Hyjal Summit (20 players).
 
 Both sign-ups use **WoW: Forever (R)** (`wowforever`). Titles include `10m` or
 `20m` before a rotating joke. Descriptions have a rotating joke followed by any

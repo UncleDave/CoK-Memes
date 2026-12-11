@@ -39,10 +39,9 @@ public class RaidConfigurationTests
             {
                 Assert.Equal(raids[1].ChannelId, thursday.ChannelId);
                 Assert.Matches(@"^Hyjal Summit \(20m\): \S", Assert.IsType<string>(thursday.Request.Title));
-                const string onyxiaNote = "\n\nOnyxia afterward _if_ we have time.";
                 var description = Assert.IsType<string>(thursday.Request.Description);
-                Assert.EndsWith(onyxiaNote, description);
-                Assert.False(string.IsNullOrWhiteSpace(description[..^onyxiaNote.Length]));
+                Assert.False(string.IsNullOrWhiteSpace(description));
+                Assert.DoesNotContain("Onyxia", description, StringComparison.OrdinalIgnoreCase);
                 AssertOpenForeverSignup(thursday.Request, "DLD9HJ9TBB2B1792099111008.png");
             }
         );
